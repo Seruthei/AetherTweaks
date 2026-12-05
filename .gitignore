@@ -1,0 +1,19 @@
+# Build output
+bin/
+obj/
+
+# IDEs
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+
+# OS junk
+Thumbs.db
+.DS_Store
+
+# Never commit plugin settings or crash dumps (they can hold character/retainer names)
+*.tspack
+SeruTweaks.json.bak
+pluginConfigs/

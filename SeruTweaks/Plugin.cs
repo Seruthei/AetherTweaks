@@ -1,0 +1,56 @@
+using Dalamud.Game.Command;
+using Dalamud.Interface.Windowing;
+using Dalamud.Plugin;
+using SeruTweaks.Tweaks;
+using SeruTweaks.Windows;
+
+namespace SeruTweaks;
+
+public sealed class Plugin : IDalamudPlugin
+{
+    private static readonly string[] Commands = { "/serutweaks", "/seru" };
+
+    private readonly Configuration config;
+    private readonly TweakManager tweakManager;
+    private readonly WindowSystem windowSystem = new("SeruTweaks");
+    private readonly MainWindow mainWindow;
+
+    public Plugin(IDalamudPluginInterface pluginInterface)
+    {
+        pluginInterface.Create<Services>();
+
+        config = pluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
+
+        tweakManager = new TweakManager(config);
+        tweakManager.LoadAll();
+
+        mainWindow = new MainWindow(tweakManager);
+        windowSystem.AddWindow(mainWindow);
+
+        pluginInterface.UiBuilder.Draw += windowSystem.Draw;
+        pluginInterface.UiBuilder.OpenConfigUi += mainWindow.Toggle;
+        pluginInterface.UiBuilder.OpenMainUi += mainWindow.Toggle;
+
+        foreach (var command in Commands)
+        {
+            Services.CommandManager.AddHandler(command, new CommandInfo((_, _) => mainWindow.Toggle())
+            {
+                HelpMessage = "Open SeruTweaks.",
+            });
+        }
+    }
+
+    public void Dispose()
+    {
+        foreach (var command in Commands)
+            Services.CommandManager.RemoveHandler(command);
+
+        Services.PluginInterface.UiBuilder.Draw -= windowSystem.Draw;
+        Services.PluginInterface.UiBuilder.OpenConfigUi -= mainWindow.Toggle;
+        Services.PluginInterface.UiBuilder.OpenMainUi -= mainWindow.Toggle;
+        windowSystem.RemoveAllWindows();
+
+        // Disables every tweak so the game is put back the way we found it.
+        tweakManager.Dispose();
+    }
+}
