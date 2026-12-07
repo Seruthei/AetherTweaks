@@ -1,0 +1,606 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+using Dalamud.Game.Addon.Lifecycle;
+using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
+using Dalamud.Interface.Textures;
+using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.Graphics.Kernel;
+using FFXIVClientStructs.FFXIV.Client.System.Memory;
+using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Client.UI.Misc;
+using FFXIVClientStructs.FFXIV.Component.GUI;
+using Lumina.Excel.Sheets;
+
+namespace AetherTweaks.UI;
+
+/// <summary>
+/// Small marks on item icons in your inventory and retainer inventory, built from the game's own UI
+/// pieces (image nodes inside each item square) rather than an overlay. The game then layers them
+/// like the item pictures themselves: under tooltips, menus and other windows, with no pop-in.
+///
+/// Tweaks register a provider per corner that says which mark (if any) an item gets. Right before the
+/// game draws an inventory grid, each square's two mark nodes are pointed at the right picture or hidden.
+/// Nodes are removed when the window closes or the last provider goes away, and only from windows that
+/// still exist (writing to freed UI memory crashed the game before).
+/// </summary>
+internal static unsafe class NativeInventoryMarks
+{
+    public enum Corner { TopLeft, TopRight }
+    public enum Shape { Tick, Cross }
+
+    /// <summary>Returns the mark picture for an item (from <see cref="Picture"/>), or 0 for none.</summary>
+    public delegate nint Provider(uint itemId, bool hq);
+
+    /// <summary>Per corner, each tweak's provider by owner name. The first one with a mark for an item wins.</summary>
+    private static readonly Dictionary<(Corner Corner, string Owner), Provider> Providers = new();
+
+    private static readonly string[] GridAddons =
+    {
+        "InventoryGrid", "InventoryGrid0", "InventoryGrid1",
+        "InventoryGrid0E", "InventoryGrid1E", "InventoryGrid2E", "InventoryGrid3E",
+        "RetainerGrid", "RetainerGrid0", "RetainerGrid1", "RetainerGrid2", "RetainerGrid3", "RetainerGrid4",
+    };
+
+    private const uint NodeIdBase = 0x5E2A_0000;
+    private const int TexSize = 64;
+
+    private static bool listening;
+
+    /// <summary>Our two nodes per item square, keyed by the square's component node.</summary>
+    private static readonly Dictionary<nint, (nint TopLeft, nint TopRight)> SquareNodes = new();
+
+    /// <summary>Which squares belong to which grid window, for removing them when it closes.</summary>
+    private static readonly Dictionary<nint, (string Name, List<nint> Squares)> ByAddon = new();
+
+    // ------------------------------------------------------------------ registration
+
+    /// <summary>Registers (or, with null, removes) a tweak's marks for one corner. Owner = the tweak's key.</summary>
+    public static void SetProvider(Corner corner, string owner, Provider? provider)
+    {
+        if (provider == null) Providers.Remove((corner, owner));
+        else Providers[(corner, owner)] = provider;
+
+        if (Providers.Count > 0 && !listening)
+        {
+            foreach (var name in GridAddons)
+            {
+                Services.AddonLifecycle.RegisterListener(AddonEvent.PreDraw, name, OnGridPreDraw);
+                Services.AddonLifecycle.RegisterListener(AddonEvent.PreFinalize, name, OnGridFinalize);
+            }
+            listening = true;
+        }
+        else if (Providers.Count == 0 && listening)
+        {
+            foreach (var name in GridAddons)
+            {
+                Services.AddonLifecycle.UnregisterListener(AddonEvent.PreDraw, name, OnGridPreDraw);
+                Services.AddonLifecycle.UnregisterListener(AddonEvent.PreFinalize, name, OnGridFinalize);
+            }
+            listening = false;
+            RemoveAllNodes();
+            FreePictures();
+        }
+    }
+
+    // ------------------------------------------------------------------ per-frame update
+
+    private static void OnGridPreDraw(AddonEvent type, AddonArgs args)
+    {
+        try { UpdateGrid((AtkUnitBase*)args.Addon.Address, args.AddonName); }
+        catch (Exception ex) { Services.Log.Error(ex, $"[InventoryMarks] Updating {args.AddonName} failed"); }
+    }
+
+    private static void UpdateGrid(AtkUnitBase* grid, string name)
+    {
+        if (grid == null) return;
+        var squares = Squares(grid);
+        if (squares.Count != 35) return;
+
+        if (!ByAddon.TryGetValue((nint)grid, out var owned))
+        {
+            owned = (name, new List<nint>());
+            ByAddon[(nint)grid] = owned;
+        }
+
+        var page = PageOf(name);
+        var retainer = name.StartsWith("Retainer", StringComparison.Ordinal);
+        var iom = ItemOrderModule.Instance();
+        var sorter = iom == null ? null : retainer ? iom->GetActiveRetainerSorter() : iom->InventorySorter;
+        var inv = InventoryManager.Instance();
+        var count = sorter == null ? 0 : (int)sorter->Items.LongCount;
+
+        for (var k = 0; k < squares.Count; k++)
+        {
+            var square = (AtkComponentNode*)squares[k];
+            var (tl, tr) = EnsureNodes(square, owned.Squares);
+
+            uint itemId = 0;
+            var hq = false;
+            if (page >= 0 && sorter != null && page * 35 + k < count)
+            {
+                var entry = sorter->Items[page * 35 + k].Value;
+                if (entry != null)
+                {
+                    var item = inv->GetInventorySlot((InventoryType)((int)sorter->InventoryType + entry->Page), entry->Slot);
+                    if (item != null && item->ItemId != 0)
+                    {
+                        // Safety: the square must show this item's icon, or the mapping is off: no mark.
+                        var icon = ((AtkComponentDragDrop*)square->Component)->GetIconId();
+                        if (icon > 0 && (uint)icon % 1_000_000 == IconOf(item->ItemId))
+                        {
+                            itemId = item->ItemId;
+                            hq = item->Flags.HasFlag(InventoryItem.ItemFlags.HighQuality);
+                        }
+                    }
+                }
+            }
+
+            Show((AtkImageNode*)tl, itemId == 0 ? 0 : Ask(Corner.TopLeft, itemId, hq));
+            Show((AtkImageNode*)tr, itemId == 0 ? 0 : Ask(Corner.TopRight, itemId, hq));
+        }
+    }
+
+    private static nint Ask(Corner corner, uint itemId, bool hq)
+    {
+        foreach (var ((c, owner), p) in Providers)
+        {
+            if (c != corner) continue;
+            try
+            {
+                var pic = p(itemId, hq);
+                if (pic != 0) return pic;
+            }
+            catch (Exception ex)
+            {
+                Services.Log.Error(ex, $"[InventoryMarks] {owner} ({corner}) failed");
+            }
+        }
+        return 0;
+    }
+
+    private static void Show(AtkImageNode* node, nint partsList)
+    {
+        if (partsList == 0)
+        {
+            if (node->AtkResNode.IsVisible()) node->AtkResNode.ToggleVisibility(false);
+            return;
+        }
+        node->PartsList = (AtkUldPartsList*)partsList;
+        node->PartId = 0;
+        if (!node->AtkResNode.IsVisible()) node->AtkResNode.ToggleVisibility(true);
+    }
+
+    /// <summary>Display page (35 squares each) a grid window shows, or -1 if its inventory window isn't open.</summary>
+    internal static int PageOf(string grid)
+    {
+        switch (grid)
+        {
+            case "InventoryGrid0E" or "InventoryGrid1E" or "InventoryGrid2E" or "InventoryGrid3E":
+                return GetVisible("InventoryExpansion") != null ? grid[13] - '0' : -1;
+            case "InventoryGrid0" or "InventoryGrid1":
+            {
+                var large = GetVisible("InventoryLarge");
+                return large == null ? -1 : ((AddonInventoryLarge*)large)->TabIndex * 2 + (grid[13] - '0');
+            }
+            case "InventoryGrid":
+            {
+                var normal = GetVisible("Inventory");
+                return normal == null ? -1 : ((AddonInventory*)normal)->TabIndex;
+            }
+            case "RetainerGrid":
+            {
+                var ret = GetVisible("InventoryRetainer");
+                return ret == null ? -1 : ((AddonInventoryRetainer*)ret)->TabIndex;
+            }
+            default: // RetainerGrid0..4
+                return GetVisible("InventoryRetainerLarge") != null ? grid[12] - '0' : -1;
+        }
+    }
+
+    /// <summary>The 35 item squares of a grid window, in reading order (rows top to bottom, left to right).</summary>
+    internal static List<nint> Squares(AtkUnitBase* grid)
+    {
+        var squares = new List<nint>(35);
+        for (var i = 0; i < grid->UldManager.NodeListCount; i++)
+        {
+            var n = grid->UldManager.NodeList[i];
+            if (n == null || (ushort)n->Type < 1000) continue;
+            var comp = ((AtkComponentNode*)n)->Component;
+            if (comp == null || comp->GetComponentType() != ComponentType.DragDrop) continue;
+            squares.Add((nint)n);
+        }
+        squares.Sort((a, b) =>
+        {
+            var na = (AtkResNode*)a;
+            var nb = (AtkResNode*)b;
+            var dy = MathF.Round(na->Y) - MathF.Round(nb->Y);
+            return Math.Abs(dy) > 4 ? Math.Sign(dy) : na->X.CompareTo(nb->X);
+        });
+        return squares;
+    }
+
+    // ------------------------------------------------------------------ nodes
+
+    private static (nint, nint) EnsureNodes(AtkComponentNode* square, List<nint> owned)
+    {
+        if (SquareNodes.TryGetValue((nint)square, out var nodes)) return nodes;
+
+        var uld = &square->Component->UldManager;
+        var root = uld->RootNode;
+        var w = root != null && root->Width > 0 ? root->Width : (ushort)44;
+        var size = w * 0.36f;
+        var pad = w * 0.03f;
+
+        // The marks must draw above the item picture. The picture's node is nested inside the square, so
+        // the marks go right beside it as its siblings. Which side draws on top is checked against the
+        // game's own layering (stack count over picture), and verified from the resulting draw list.
+        var dd = (AtkComponentDragDrop*)square->Component;
+        var iconOwner = dd->AtkComponentIcon == null ? null : (AtkResNode*)dd->AtkComponentIcon->OwnerNode;
+        var highOnTop = HigherIndexDrawsOnTop(dd) ?? true;
+
+        // Positions are relative to the parent the marks end up in; offset by that parent's place in the square.
+        float ox = 0, oy = 0;
+        if (iconOwner != null && iconOwner->ParentNode != null && iconOwner->ParentNode != root)
+            // Only nodes inside this square count; the walk stops at the square's edge (going further
+            // added the window's screen position and put the marks off screen).
+            for (var p = iconOwner->ParentNode; p != null && p != root && IndexIn(uld, p) >= 0; p = p->ParentNode) { ox += p->X; oy += p->Y; }
+
+        var tl = CreateImageNode(NodeIdBase + (uint)SquareNodes.Count * 2, pad - ox, pad - oy, size);
+        var tr = CreateImageNode(NodeIdBase + (uint)SquareNodes.Count * 2 + 1, w - size - pad - ox, pad - oy, size);
+
+        // Make room before the game rebuilds its list (another plugin may have added nodes here too).
+        if (uld->NodeListCount + 4 > uld->NodeListSize) uld->ExpandNodeListSize((ushort)(uld->NodeListCount + 8));
+
+        var placed = "root";
+        if (iconOwner != null && iconOwner->ParentNode != null)
+        {
+            var theirs = -1;
+            foreach (var side in new[] { true, false })
+            {
+                InsertBeside(iconOwner, (AtkResNode*)tl, side);
+                InsertBeside(iconOwner, (AtkResNode*)tr, side);
+                uld->UpdateDrawNodeList();
+                theirs = IndexIn(uld, iconOwner);
+                var a = IndexIn(uld, (AtkResNode*)tl);
+                var b = IndexIn(uld, (AtkResNode*)tr);
+                if (theirs >= 0 && a >= 0 && b >= 0 && (a > theirs) == highOnTop && (b > theirs) == highOnTop)
+                {
+                    placed = $"beside icon ({(side ? "next" : "prev")}), marks {a}/{b}, icon {theirs}";
+                    break;
+                }
+                Detach(uld, (AtkResNode*)tl);
+                Detach(uld, (AtkResNode*)tr);
+                placed = $"failed (icon {theirs}, tried {a}/{b})";
+            }
+            if (placed.StartsWith("failed"))
+            {
+                Attach(uld, (AtkResNode*)tl, false);
+                Attach(uld, (AtkResNode*)tr, false);
+            }
+        }
+        else
+        {
+            Attach(uld, (AtkResNode*)tl, false);
+            Attach(uld, (AtkResNode*)tr, false);
+        }
+        if (uld->NodeListCount + 2 > uld->NodeListSize) uld->ExpandNodeListSize((ushort)(uld->NodeListCount + 8));
+        uld->UpdateDrawNodeList();
+
+        if (!loggedLayering)
+        {
+            loggedLayering = true;
+            Services.Log.Info($"[InventoryMarks] layering: higherOnTop={highOnTop}, placed {placed}, offset {ox},{oy}, list {uld->NodeListCount}");
+        }
+
+        nodes = ((nint)tl, (nint)tr);
+        SquareNodes[(nint)square] = nodes;
+        owned.Add((nint)square);
+        return nodes;
+    }
+
+    private static AtkImageNode* CreateImageNode(uint id, float x, float y, float size)
+    {
+        var node = IMemorySpace.GetUISpace()->Create<AtkImageNode>();
+        node->AtkResNode.Type = NodeType.Image;
+        node->AtkResNode.NodeId = id;
+        node->AtkResNode.NodeFlags = NodeFlags.AnchorTop | NodeFlags.AnchorLeft | NodeFlags.Enabled;
+        node->AtkResNode.DrawFlags = 0;
+        node->WrapMode = 1;
+        node->Flags = 0;
+        node->PartsList = null;
+        node->PartId = 0;
+        node->AtkResNode.SetWidth(TexSize);
+        node->AtkResNode.SetHeight(TexSize);
+        node->AtkResNode.SetScale(size / TexSize, size / TexSize);
+        node->AtkResNode.SetPositionFloat(x, y);
+        node->AtkResNode.Color.A = 255;
+        node->AtkResNode.MultiplyRed = node->AtkResNode.MultiplyGreen = node->AtkResNode.MultiplyBlue = 100;
+        node->AtkResNode.ToggleVisibility(false);
+        return node;
+    }
+
+    private static bool loggedLayering;
+
+    /// <summary>
+    /// In the item's icon, the stack-count text is drawn over the picture. Comparing where the two sit in
+    /// the draw list says whether later entries draw on top. Null if it can't tell.
+    /// </summary>
+    private static bool? HigherIndexDrawsOnTop(AtkComponentDragDrop* dd)
+    {
+        var icon = dd->AtkComponentIcon;
+        if (icon == null) return null;
+        var uld = &((AtkComponentBase*)icon)->UldManager;
+        int img = -1, txt = -1;
+        var best = 0f;
+        for (var i = 0; i < uld->NodeListCount; i++)
+        {
+            var n = uld->NodeList[i];
+            if (n == null) continue;
+            if (n->Type == NodeType.Text && txt < 0) txt = i;
+            if (n->Type == NodeType.Image)
+            {
+                var area = (float)n->Width * n->Height;
+                if (area > best) { best = area; img = i; }
+            }
+        }
+        if (img < 0 || txt < 0) return null;
+        return txt > img;
+    }
+
+    private static int IndexIn(AtkUldManager* uld, AtkResNode* node)
+    {
+        if (node == null) return -1;
+        for (var i = 0; i < uld->NodeListCount; i++)
+            if (uld->NodeList[i] == node) return i;
+        return -1;
+    }
+
+    /// <summary>Links a node as a sibling right next to an existing node, on its Next or Prev side.</summary>
+    private static void InsertBeside(AtkResNode* anchor, AtkResNode* node, bool nextSide)
+    {
+        var parent = anchor->ParentNode;
+        node->ParentNode = parent;
+        if (nextSide)
+        {
+            node->NextSiblingNode = anchor->NextSiblingNode;
+            node->PrevSiblingNode = anchor;
+            // ChildNode is never changed here: if this lands outside the list the game walks, the node
+            // won't show up in the draw list and the caller's check tries the other side.
+            if (anchor->NextSiblingNode != null) anchor->NextSiblingNode->PrevSiblingNode = node;
+            anchor->NextSiblingNode = node;
+        }
+        else
+        {
+            node->PrevSiblingNode = anchor->PrevSiblingNode;
+            node->NextSiblingNode = anchor;
+            if (anchor->PrevSiblingNode != null) anchor->PrevSiblingNode->NextSiblingNode = node;
+            anchor->PrevSiblingNode = node;
+        }
+        if (parent != null) parent->ChildCount++;
+    }
+
+    /// <summary>Links a node under the square's root, at either end of its child list.</summary>
+    private static void Attach(AtkUldManager* uld, AtkResNode* node, bool atHead)
+    {
+        var parent = uld->RootNode;
+        node->ParentNode = parent;
+        if (parent->ChildNode == null)
+        {
+            parent->ChildNode = node;
+        }
+        else if (atHead)
+        {
+            var head = parent->ChildNode;
+            node->PrevSiblingNode = head;
+            node->NextSiblingNode = null;
+            head->NextSiblingNode = node;
+            parent->ChildNode = node;
+        }
+        else
+        {
+            var last = parent->ChildNode;
+            while (last->PrevSiblingNode != null) last = last->PrevSiblingNode;
+            last->PrevSiblingNode = node;
+            node->NextSiblingNode = last;
+        }
+        parent->ChildCount++;
+        if (uld->NodeListCount + 2 > uld->NodeListSize) uld->ExpandNodeListSize((ushort)(uld->NodeListCount + 8));
+    }
+
+    private static void Detach(AtkUldManager* uld, AtkResNode* node)
+    {
+        var parent = node->ParentNode;
+        if (node->PrevSiblingNode != null) node->PrevSiblingNode->NextSiblingNode = node->NextSiblingNode;
+        if (node->NextSiblingNode != null) node->NextSiblingNode->PrevSiblingNode = node->PrevSiblingNode;
+        if (parent != null)
+        {
+            if (parent->ChildNode == node) parent->ChildNode = node->PrevSiblingNode != null ? node->PrevSiblingNode : node->NextSiblingNode;
+            if (parent->ChildCount > 0) parent->ChildCount--;
+        }
+        node->ParentNode = node->PrevSiblingNode = node->NextSiblingNode = null;
+    }
+
+    private static void DestroyNode(AtkImageNode* node)
+    {
+        node->PartsList = null; // the picture is ours and shared; the node must not free it
+        node->AtkResNode.Destroy(true);
+    }
+
+    /// <summary>Removes our nodes from one grid window (it's closing, or we're shutting down).</summary>
+    private static void RemoveFrom(AtkUnitBase* grid, List<nint> squares)
+    {
+        foreach (var sq in squares)
+        {
+            if (!SquareNodes.Remove(sq, out var nodes)) continue;
+            var square = (AtkComponentNode*)sq;
+            var uld = &square->Component->UldManager;
+            Detach(uld, (AtkResNode*)nodes.TopLeft);
+            Detach(uld, (AtkResNode*)nodes.TopRight);
+            uld->UpdateDrawNodeList();
+            DestroyNode((AtkImageNode*)nodes.TopLeft);
+            DestroyNode((AtkImageNode*)nodes.TopRight);
+        }
+        squares.Clear();
+    }
+
+    private static void OnGridFinalize(AddonEvent type, AddonArgs args)
+    {
+        var ptr = args.Addon.Address;
+        if (!ByAddon.Remove(ptr, out var owned)) return;
+        try { RemoveFrom((AtkUnitBase*)ptr, owned.Squares); }
+        catch (Exception ex) { Services.Log.Error(ex, "[InventoryMarks] Cleanup on close failed"); }
+    }
+
+    /// <summary>Removes every node we added, but only from grid windows that still exist.</summary>
+    private static void RemoveAllNodes()
+    {
+        foreach (var (ptr, owned) in ByAddon.ToList())
+        {
+            var live = Services.GameGui.GetAddonByName(owned.Name);
+            if (!live.IsNull && live.Address == ptr)
+            {
+                try { RemoveFrom((AtkUnitBase*)ptr, owned.Squares); }
+                catch (Exception ex) { Services.Log.Error(ex, "[InventoryMarks] Cleanup failed"); }
+            }
+            // A window that's gone took our nodes with it; just forget them.
+            foreach (var sq in owned.Squares) SquareNodes.Remove(sq);
+        }
+        ByAddon.Clear();
+        SquareNodes.Clear();
+    }
+
+    // ------------------------------------------------------------------ pictures
+
+    /// <summary>A mark picture as an image parts list, ready for <see cref="Provider"/> to return. Cached.</summary>
+    public static nint Picture(Shape shape, Vector4 colour)
+    {
+        var key = (shape, Pack(colour));
+        if (Pictures.TryGetValue(key, out var existing)) return existing.PartsList;
+
+        var pixels = MarkArt.Render(shape, colour, TexSize);
+        var wrap = Services.TextureProvider.CreateFromRaw(RawImageSpecification.Rgba32(TexSize, TexSize), pixels, $"AetherTweaks mark {shape}");
+        var kernel = (Texture*)Services.TextureProvider.ConvertToKernelTexture(wrap, false);
+
+        var space = IMemorySpace.GetUISpace();
+        var asset = (AtkUldAsset*)space->Malloc((ulong)sizeof(AtkUldAsset), 8);
+        IMemorySpace.Memset(asset, 0, (ulong)sizeof(AtkUldAsset));
+        asset->Id = 1;
+        asset->AtkTexture.Ctor();
+        asset->AtkTexture.KernelTexture = kernel;
+        asset->AtkTexture.TextureType = TextureType.KernelTexture;
+
+        var part = (AtkUldPart*)space->Malloc((ulong)sizeof(AtkUldPart), 8);
+        part->UldAsset = asset;
+        part->U = 0;
+        part->V = 0;
+        part->Width = TexSize;
+        part->Height = TexSize;
+
+        var list = (AtkUldPartsList*)space->Malloc((ulong)sizeof(AtkUldPartsList), 8);
+        list->Id = 1;
+        list->PartCount = 1;
+        list->Parts = part;
+
+        Pictures[key] = ((nint)list, (nint)kernel);
+        return (nint)list;
+    }
+
+    private static readonly Dictionary<(Shape, uint), (nint PartsList, nint Kernel)> Pictures = new();
+
+    private static void FreePictures()
+    {
+        var space = IMemorySpace.GetUISpace();
+        foreach (var (list, kernel) in Pictures.Values)
+        {
+            var pl = (AtkUldPartsList*)list;
+            var part = pl->Parts;
+            var asset = part->UldAsset;
+            asset->AtkTexture.KernelTexture = null;
+            ((Texture*)kernel)->DecRef();
+            IMemorySpace.Free(asset, (ulong)sizeof(AtkUldAsset));
+            IMemorySpace.Free(part, (ulong)sizeof(AtkUldPart));
+            IMemorySpace.Free(pl, (ulong)sizeof(AtkUldPartsList));
+        }
+        Pictures.Clear();
+    }
+
+    private static uint Pack(Vector4 c) =>
+        (uint)(Math.Clamp(c.X, 0, 1) * 255) << 16 | (uint)(Math.Clamp(c.Y, 0, 1) * 255) << 8 | (uint)(Math.Clamp(c.Z, 0, 1) * 255);
+
+    // ------------------------------------------------------------------ helpers
+
+    private static readonly Dictionary<uint, uint> IconCache = new();
+
+    internal static uint IconOf(uint itemId)
+    {
+        if (IconCache.TryGetValue(itemId, out var icon)) return icon;
+        icon = Services.Data.GetExcelSheet<Item>().TryGetRow(itemId, out var row) ? row.Icon : 0u;
+        IconCache[itemId] = icon;
+        return icon;
+    }
+
+    internal static AtkUnitBase* GetVisible(string name)
+    {
+        var ptr = Services.GameGui.GetAddonByName(name);
+        if (ptr.IsNull) return null;
+        var a = (AtkUnitBase*)ptr.Address;
+        return a->IsVisible ? a : null;
+    }
+}
+
+/// <summary>Draws the mark pictures (anti-aliased, 4x4 samples per pixel) into RGBA pixels.</summary>
+internal static class MarkArt
+{
+    public static byte[] Render(NativeInventoryMarks.Shape shape, Vector4 colour, int size)
+    {
+        var px = new byte[size * size * 4];
+        const int ss = 4;
+        for (var y = 0; y < size; y++)
+        for (var x = 0; x < size; x++)
+        {
+            var acc = Vector4.Zero; // premultiplied sum
+            for (var sy = 0; sy < ss; sy++)
+            for (var sx = 0; sx < ss; sx++)
+            {
+                // Sample position in -1..1 (the mark's disc has radius 1).
+                var u = ((x + (sx + 0.5f) / ss) / size) * 2f - 1f;
+                var v = ((y + (sy + 0.5f) / ss) / size) * 2f - 1f;
+                var c = Badge(shape, colour, u, v);
+                acc += new Vector4(c.X * c.W, c.Y * c.W, c.Z * c.W, c.W);
+            }
+            acc /= ss * ss;
+            var i = (y * size + x) * 4;
+            var a = acc.W;
+            px[i + 0] = (byte)(a > 0 ? Math.Clamp(acc.X / a, 0, 1) * 255 : 0);
+            px[i + 1] = (byte)(a > 0 ? Math.Clamp(acc.Y / a, 0, 1) * 255 : 0);
+            px[i + 2] = (byte)(a > 0 ? Math.Clamp(acc.Z / a, 0, 1) * 255 : 0);
+            px[i + 3] = (byte)(Math.Clamp(a, 0, 1) * 255);
+        }
+        return px;
+    }
+
+    /// <summary>A dark disc with a coloured tick or cross on it.</summary>
+    private static Vector4 Badge(NativeInventoryMarks.Shape shape, Vector4 colour, float u, float v)
+    {
+        var p = new Vector2(u, v);
+        var result = Vector4.Zero;
+        if (p.Length() <= 0.96f) result = new Vector4(0, 0, 0, 0.72f);
+
+        const float half = 0.15f; // stroke half-width
+        var on = shape == NativeInventoryMarks.Shape.Tick
+            ? Seg(p, new(-0.48f, 0.04f), new(-0.13f, 0.40f)) <= half || Seg(p, new(-0.13f, 0.40f), new(0.50f, -0.36f)) <= half
+            : Seg(p, new(-0.40f, -0.40f), new(0.40f, 0.40f)) <= half || Seg(p, new(-0.40f, 0.40f), new(0.40f, -0.40f)) <= half;
+        return on ? colour with { W = 1f } : result;
+    }
+
+    private static float Seg(Vector2 p, Vector2 a, Vector2 b)
+    {
+        var ab = b - a;
+        var t = Math.Clamp(Vector2.Dot(p - a, ab) / ab.LengthSquared(), 0f, 1f);
+        return Vector2.Distance(p, a + ab * t);
+    }
+
+    private static Vector4 Hex(uint rgb) => new(((rgb >> 16) & 0xFF) / 255f, ((rgb >> 8) & 0xFF) / 255f, (rgb & 0xFF) / 255f, 1f);
+}

@@ -15,5 +15,5 @@ Thumbs.db
 
 # Never commit plugin settings or crash dumps (they can hold character/retainer names)
 *.tspack
-SeruTweaks.json.bak
+AetherTweaks.json.bak
 pluginConfigs/

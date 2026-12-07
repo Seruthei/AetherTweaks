@@ -1,14 +1,26 @@
-# SeruTweaks
+# AetherTweaks
 
 A Dalamud plugin for Final Fantasy XIV: one plugin holding many small, individually toggleable tweaks,
 plus a checklist planner and a duty / quest completion tracker.
 
-Open it in game with `/serutweaks` or `/seru` (or the cog next to it in `/xlplugins`). Every tweak starts
+## Install
+
+1. In game, type `/xlsettings` and open the **Experimental** tab.
+2. Under **Custom Plugin Repositories**, paste this link into the empty box:
+   ```
+   https://raw.githubusercontent.com/Seruthei/AetherTweaks/main/repo.json
+   ```
+3. Click **+**, then **Save and Close**.
+4. Type `/xlplugins`, search for **AetherTweaks** and click **Install**.
+
+Updates then show up in `/xlplugins` like any other plugin's.
+
+Open it in game with `/aethertweaks` or `/atweaks` (or the cog next to it in `/xlplugins`). Every tweak starts
 switched off; turn on the ones you want.
 
 > **Heads up:** this is a hobby project, not an official Dalamud repository plugin. Some tweaks automate
-> small game actions (retrying Compare Prices, splitting stacks, combining stacks, extracting materia,
-> market window command buttons). Dalamud's official repository wouldn't accept those, and like any
+> small game actions (retrying Compare Prices, splitting, combining and moving stacks, extracting materia,
+> equipping gear on jobs and retainers, market window command buttons). Dalamud's official repository wouldn't accept those, and like any
 > third-party tool they're used at your own risk.
 
 ## Tweaks
@@ -19,12 +31,13 @@ switched off; turn on the ones you want.
 | Hide My Retainers' Listings | Market Board | Removes your own retainers from market board results and Compare Prices, so you never undercut yourself. |
 | Auto-Retry Compare Prices | Market Board | When Compare Prices is throttled or stuck on "Please wait...", backs out and compares again. |
 | Market Window Buttons | Market Board | Adds buttons to your retainer's Markets window that run any chat command (e.g. Auto-Marketbuddy's preview). |
-| BiS Checker | Items | Gear tooltips say whether an item is an upgrade for your gearsets or your retainers, and marks gear in your bags with a tick (not an upgrade) or X (upgrade). |
+| BiS Checker | Items | Gear tooltips say whether an item is an upgrade for your gearsets or your retainers, and marks gear in your bags with a tick (not an upgrade) or X (upgrade). Right-click gear to equip it on a job or retainer (getting to a summoning bell uses vnavmesh, and Lifestream if it has to teleport). |
 | Desynthesis XP Highlight | Items | Colours the Desynthesizable numbers red in tooltips when desynthesizing would give you experience. |
 | Auto Materia Extraction | Items | Extracts materia from 100%-spiritbond equipped gear once you're out of combat and duties. |
 | Registered Item Marks | Inventory | Green tick / red X on cards, minions, mounts, framer's kits and other registerables in your bags, and green/red names in shop lists. |
 | Split Stack Into Singles | Inventory | Adds a button to "Remove how many from stack?" that splits the whole stack into stacks of 1. |
 | Combine Stacks | Inventory | Right-click menu entry that merges all partial stacks of an item in that inventory. |
+| Move to Bag Hotkeys | Inventory | Hover an item and press Ctrl+1 to Ctrl+4 (adjustable) to move it to that bag. |
 | Character Window: Open on Classes/Jobs | General | The Character window opens on Classes/Jobs the first time after login. |
 | Free Company Buff Timer | General | Shows the time left on FC action buffs (e.g. Jackpot) on hover. |
 | Wondrous Tails Shuffle Advisor | Weekly | A note on the journal with exact Keep vs Shuffle odds and a verdict. |
@@ -32,22 +45,24 @@ switched off; turn on the ones you want.
 ## Planner pages
 
 - **Checklists**: your own lists of tasks, notes and nested groups, ticked off in game.
-- **Completion**: every dungeon, trial, raid and other duty, and every non-main-story quest (side quests
+- **Completion**: every dungeon, trial, raid and other duty, and every quest (main story, side quests
   by zone, Hildibrand, Delivery Moogle, Scholasticate, allied societies...), ticked off from what the game
   says you've completed. Filters for expansions you've started, savage/extreme, deep dungeons, quest
   groups and "hide done"; flag things as in progress or hide them for later; mark anything by hand if the
   game's check is wrong. Everything comes from the game's own data, so it stays current with patches.
 
-## Build and load (Windows)
+## Build it yourself (Windows)
+
+Only needed if you want to change the code. Turn off the installed version first, so you don't run both.
 
 1. Install the **.NET 10 SDK** (x64) and launch the game with Dalamud (XIVLauncher) at least once.
-2. In the inner `SeruTweaks` folder (the one with `SeruTweaks.csproj`), run:
+2. In the inner `AetherTweaks` folder (the one with `AetherTweaks.csproj`), run:
    ```
    dotnet build -c Debug
    ```
 3. In game: `/xlsettings` → **Experimental** → **Dev Plugin Locations** → add the full path to
-   `SeruTweaks\bin\x64\Debug\SeruTweaks.dll` → **+** → **Save and Close**.
-4. `/xlplugins` → **Dev Tools** → **Installed Dev Plugins** → enable SeruTweaks.
+   `AetherTweaks\bin\Debug\AetherTweaks.dll` → **+** → **Save and Close**.
+4. `/xlplugins` → **Dev Tools** → **Installed Dev Plugins** → enable AetherTweaks.
 
 Dalamud reloads the plugin automatically when you rebuild.
 
