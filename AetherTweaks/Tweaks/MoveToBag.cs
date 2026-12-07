@@ -247,12 +247,12 @@ public sealed unsafe class MoveToBag : Tweak
             ImGui.AlignTextToFramePadding();
             ImGui.TextUnformatted($"Bag {i + 1}");
             ImGui.SameLine();
-            if (ImGui.Button((capturing == i ? "Press a key (Esc to cancel)" : Describe(S.Keys[i])) + "###key", new Vector2(width, 0)))
+            if (Widgets.Button((capturing == i ? "Press a key (Esc to cancel)" : Describe(S.Keys[i])) + "###key", capturing == i ? ButtonKind.Primary : ButtonKind.Secondary, width))
                 capturing = capturing == i ? -1 : i;
             if (S.Keys[i].Key != 0 && capturing != i)
             {
                 ImGui.SameLine();
-                if (ImGui.Button("Clear"))
+                if (Widgets.Button("Clear", ButtonKind.Ghost))
                 {
                     S.Keys[i] = new Hotkey();
                     changed = true;

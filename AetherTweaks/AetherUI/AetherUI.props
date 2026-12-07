@@ -1,0 +1,18 @@
+<Project>
+
+  <!--
+    Import this from a plugin's .csproj to compile AetherUI into it:
+
+      <Import Project="..\..\AetherUI\AetherUI\AetherUI.props" />
+
+    It's shared as source on purpose: each plugin stays a single DLL, plugins can't clash over versions,
+    and a change here reaches a plugin the next time that plugin is built.
+  -->
+  <ItemGroup>
+    <!-- Removed first in case this folder sits inside the project, where the SDK already includes it. -->
+    <Compile Remove="$(MSBuildThisFileDirectory)**\*.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)**\*.cs" LinkBase="AetherUI" />
+    <Using Include="AetherUI" />
+  </ItemGroup>
+
+</Project>

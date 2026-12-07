@@ -674,7 +674,7 @@ public sealed unsafe class FreeCompanyActionTimer : Tweak
             changed = true;
         }
 
-        if (ImGui.SmallButton("Forget learned times"))
+        if (Widgets.ConfirmButton("Forget learned times"))
         {
             S.Actions.Clear();
             changed = true;

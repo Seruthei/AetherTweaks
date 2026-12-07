@@ -550,7 +550,7 @@ public sealed unsafe class HideOwnRetainerListings : Tweak
         else
         {
             Widgets.Muted($"Hiding listings from: {string.Join(", ", S.KnownRetainers.Values.Where(n => n.Length > 0).OrderBy(n => n))}");
-            if (ImGui.SmallButton("Forget learned retainers"))
+            if (Widgets.ConfirmButton("Forget learned retainers"))
             {
                 S.KnownRetainers.Clear();
                 changed = true;
@@ -573,13 +573,13 @@ public sealed unsafe class HideOwnRetainerListings : Tweak
             ImGui.PopStyleColor();
         }
 
-        if (ImGui.Button("Print diagnostics to chat"))
+        if (Widgets.Button("Print diagnostics to chat"))
             PrintDiagnostics();
         ImGui.SameLine();
-        if (ImGui.Button("Print result rows"))
+        if (Widgets.Button("Print result rows"))
             PrintRowTexts();
         ImGui.SameLine();
-        if (ImGui.Button("Relearn layout"))
+        if (Widgets.Button("Relearn layout"))
             ResetLayout();
 
         return changed;

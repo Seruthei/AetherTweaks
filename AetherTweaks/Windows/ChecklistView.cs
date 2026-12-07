@@ -123,7 +123,12 @@ namespace AetherTweaks.Windows
             }
 
             if (!anyShown)
-                Widgets.Faint(search.Length > 0 ? "Nothing matches your search." : "No checklists yet. Press \"New section\" to start one.");
+{
+                if (search.Length > 0) Widgets.Empty(width, FontAwesomeIcon.Search, "Nothing found", "No checklist matches your search.");
+                else if (Data.Sections.Count > 0) Widgets.Empty(width, FontAwesomeIcon.Check, "All done", "Every section is hidden because it's finished. Turn off \"Hide done\" to see them.");
+                else if (Widgets.Empty(width, FontAwesomeIcon.Tasks, "No checklists yet", "Keep track of anything you like: tasks to tick off, notes and groups.", "New section"))
+                    (addingSection, addTarget, addKind, addText, focusAdd) = (true, null, ChecklistKind.Group, string.Empty, true);
+            }
 
             ImGui.PopStyleVar();
             DrawContextMenu();
@@ -141,7 +146,7 @@ namespace AetherTweaks.Windows
         private void DrawTopBar(float left, float right)
         {
             var y = ImGui.GetCursorScreenPos().Y;
-            Widgets.Heading("Checklists", 1.15f, Theme.Text);
+            Widgets.Heading("Checklists");
             var open = OpenCount;
             ImGui.SameLine();
             ImGui.SetCursorScreenPos(new Vector2(ImGui.GetCursorScreenPos().X, y + 3));
@@ -150,10 +155,10 @@ namespace AetherTweaks.Windows
             ImGui.PopStyleColor();
 
             // Right side: hide-completed toggle and the New section button.
-            var btnLabel = "+  New section";
-            var btnW = ImGui.CalcTextSize(btnLabel).X + 22;
+            var btnLabel = "New section";
+            var btnW = Widgets.ButtonWidth(btnLabel, icon: FontAwesomeIcon.Plus);
             var toggleLabel = "Hide done";
-            var toggleW = ImGui.GetFrameHeight() * 1.85f + 8 + ImGui.CalcTextSize(toggleLabel).X;
+            var toggleW = Widgets.ToggleWidth + 8 + ImGui.CalcTextSize(toggleLabel).X;
             ImGui.SetCursorScreenPos(new Vector2(right - btnW - 14 - toggleW, y));
             var hide = Data.HideDone;
             if (Widgets.ToggleRow(toggleLabel, ref hide))
@@ -162,7 +167,7 @@ namespace AetherTweaks.Windows
                 config.Save();
             }
             ImGui.SetCursorScreenPos(new Vector2(right - btnW, y));
-            if (Button(btnLabel, true, btnW))
+            if (Widgets.Button(btnLabel, ButtonKind.Primary, btnW, icon: FontAwesomeIcon.Plus))
             {
                 addingSection = !addingSection;
                 addTarget = null;
@@ -193,7 +198,7 @@ namespace AetherTweaks.Windows
             ImGui.SameLine(0, 6);
 
             // Title (or its editor), then progress
-            var iconsW = 4 * (IconSize + 2);
+            var iconsW = 4 * (Widgets.IconSize + 2);
             if (editing == section)
             {
                 DrawEditor(right - iconsW - ImGui.GetCursorScreenPos().X - 8);
@@ -215,15 +220,15 @@ namespace AetherTweaks.Windows
 
             // Section buttons, top right.
             ImGui.SetCursorScreenPos(new Vector2(right - iconsW, y - 1));
-            if (IconButton("##add", FontAwesomeIcon.Plus, "Add a task, note or group"))
+            if (Widgets.IconButton("##add", FontAwesomeIcon.Plus, "Add a task, note or group"))
                 StartAdd(section, ChecklistKind.Task);
             ImGui.SameLine(0, 2);
-            if (IconButton("##edit", FontAwesomeIcon.Pen, "Rename"))
+            if (Widgets.IconButton("##edit", FontAwesomeIcon.Pen, "Rename"))
                 StartEdit(section);
             ImGui.SameLine(0, 2);
             DeleteButton(section, Data.Sections);
             ImGui.SameLine(0, 2);
-            if (IconButton("##more", FontAwesomeIcon.EllipsisH, "More"))
+            if (Widgets.IconButton("##more", FontAwesomeIcon.EllipsisH, "More"))
                 OpenMenu(section, Data.Sections);
 
             ImGui.SetCursorScreenPos(new Vector2(left, y + lineH * 1.08f + 10));
@@ -254,7 +259,7 @@ namespace AetherTweaks.Windows
             var spacingY = ImGui.GetStyle().ItemSpacing.Y;
             var isGroup = node.Kind == ChecklistKind.Group;
             var iconCount = isGroup ? 3 : 2;
-            var iconsW = iconCount * (IconSize + 2);
+            var iconsW = iconCount * (Widgets.IconSize + 2);
             var start = new Vector2(left, ImGui.GetCursorScreenPos().Y);
             var textX = left + lineH + 8;
             var wrapRight = right - iconsW - 8;
@@ -269,7 +274,7 @@ namespace AetherTweaks.Windows
                 case ChecklistKind.Task:
                     if (ImGui.InvisibleButton("##check", new Vector2(lineH, lineH)))
                         pending.Add(() => node.Done = !node.Done);
-                    CheckBox(start, lineH, node.Done, ImGui.IsItemHovered());
+                    Widgets.CheckMark(start, lineH, node.Done, ImGui.IsItemHovered());
                     break;
                 case ChecklistKind.Note:
                     ImGui.Dummy(new Vector2(lineH, lineH));
@@ -347,11 +352,11 @@ namespace AetherTweaks.Windows
                 ImGui.SetCursorScreenPos(new Vector2(right - iconsW, start.Y - 2));
                 if (isGroup)
                 {
-                    if (IconButton("##add", FontAwesomeIcon.Plus, "Add inside this group"))
+                    if (Widgets.IconButton("##add", FontAwesomeIcon.Plus, "Add inside this group"))
                         StartAdd(node, ChecklistKind.Task);
                     ImGui.SameLine(0, 2);
                 }
-                if (IconButton("##edit", FontAwesomeIcon.Pen, "Edit"))
+                if (Widgets.IconButton("##edit", FontAwesomeIcon.Pen, "Edit"))
                     StartEdit(node);
                 ImGui.SameLine(0, 2);
                 DeleteButton(node, siblings);
@@ -458,7 +463,7 @@ namespace AetherTweaks.Windows
             var enter = ImGui.InputTextWithHint("##addtext", hint, ref addText, 300, ImGuiInputTextFlags.EnterReturnsTrue);
             ImGui.PopStyleVar();
             ImGui.SameLine(0, 4);
-            var close = IconButton("##closeadd", FontAwesomeIcon.Times, "Close");
+            var close = Widgets.IconButton("##closeadd", FontAwesomeIcon.Times, "Close");
 
             if (close || ImGui.IsKeyPressed(ImGuiKey.Escape))
             {
@@ -569,39 +574,12 @@ namespace AetherTweaks.Windows
 
         // ------------------------------------------------------------------ small widgets
 
-        internal static float IconSize => ImGui.GetTextLineHeight() + 6;
-
-        internal static bool IconButton(string id, FontAwesomeIcon icon, string tooltip, Vector4? colour = null)
-        {
-            var dl = ImGui.GetWindowDrawList();
-            var size = new Vector2(IconSize, IconSize);
-            var pos = ImGui.GetCursorScreenPos();
-            var clicked = ImGui.InvisibleButton(id, size);
-            var hovered = ImGui.IsItemHovered();
-            if (hovered)
-            {
-                ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
-                dl.AddRectFilled(pos, pos + size, Theme.U32(Theme.FrameHover), 5f);
-                ImGui.SetTooltip(tooltip);
-            }
-
-            using (Services.PluginInterface.UiBuilder.IconFontHandle.Push())
-            {
-                var s = icon.ToIconString();
-                ImGui.SetWindowFontScale(0.8f);
-                var ts = ImGui.CalcTextSize(s);
-                dl.AddText(pos + (size - ts) * 0.5f, Theme.U32(colour ?? (hovered ? Theme.Text : Theme.TextMuted)), s);
-                ImGui.SetWindowFontScale(1f);
-            }
-            return clicked;
-        }
-
         /// <summary>Trash can; first click arms it (turns red), second click within 3 s deletes.</summary>
         private void DeleteButton(ChecklistNode node, List<ChecklistNode> siblings)
         {
             var armed = confirmDelete == node;
             var tip = armed ? "Click again to delete" : node.Children.Count > 0 ? "Delete (and everything inside)" : "Delete";
-            if (IconButton("##delete", armed ? FontAwesomeIcon.Check : FontAwesomeIcon.Trash, tip, armed ? Danger : null))
+            if (Widgets.IconButton("##delete", armed ? FontAwesomeIcon.Check : FontAwesomeIcon.Trash, tip, armed ? Danger : null))
             {
                 if (armed)
                 {
@@ -614,30 +592,6 @@ namespace AetherTweaks.Windows
                     confirmUntil = DateTime.Now.AddSeconds(3);
                 }
             }
-        }
-
-        internal static void CheckBox(Vector2 pos, float size, bool done, bool hovered)
-        {
-            var dl = ImGui.GetWindowDrawList();
-            var min = pos + new Vector2(1, 1);
-            var max = pos + new Vector2(size - 1, size - 1);
-            if (done)
-            {
-                dl.AddRectFilled(min, max, Theme.U32(hovered ? Theme.AccentHover : Theme.Accent), 4f);
-                var s = size;
-                var white = Theme.U32(new Vector4(1, 1, 1, 1));
-                var a = pos + new Vector2(s * 0.27f, s * 0.52f);
-                var b = pos + new Vector2(s * 0.44f, s * 0.70f);
-                var c = pos + new Vector2(s * 0.75f, s * 0.32f);
-                dl.AddLine(a, b, white, 2f);
-                dl.AddLine(b, c, white, 2f);
-            }
-            else
-            {
-                if (hovered) dl.AddRectFilled(min, max, Theme.U32(Theme.AccentSoft), 4f);
-                dl.AddRect(min, max, Theme.U32(hovered ? Theme.Accent : Theme.TextFaint), 4f, ImDrawFlags.None, 1.5f);
-            }
-            if (hovered) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
         }
 
         internal static void Arrow(Vector2 c, bool collapsed, Vector4 colour)
@@ -681,21 +635,6 @@ namespace AetherTweaks.Windows
             var bg = selected ? Theme.Accent : hovered ? Theme.FrameHover : Theme.Frame;
             dl.AddRectFilled(pos, pos + size, Theme.U32(bg), 999f);
             dl.AddText(pos + (size - ts) * 0.5f, Theme.U32(selected ? new Vector4(1, 1, 1, 1) : Theme.TextMuted), text);
-            return clicked;
-        }
-
-        private static bool Button(string label, bool accent, float width)
-        {
-            var dl = ImGui.GetWindowDrawList();
-            var ts = ImGui.CalcTextSize(label);
-            var size = new Vector2(width, ImGui.GetFrameHeight());
-            var pos = ImGui.GetCursorScreenPos();
-            var clicked = ImGui.InvisibleButton($"##btn{label}", size);
-            var hovered = ImGui.IsItemHovered();
-            if (hovered) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
-            var bg = accent ? (hovered ? Theme.AccentHover : Theme.Accent) : (hovered ? Theme.FrameHover : Theme.Frame);
-            dl.AddRectFilled(pos, pos + size, Theme.U32(bg), 6f);
-            dl.AddText(pos + (size - ts) * 0.5f, Theme.U32(new Vector4(1, 1, 1, 1)), label);
             return clicked;
         }
 

@@ -279,14 +279,14 @@ public sealed unsafe class RetainerMarketButtons : Tweak
             ImGui.SetNextItemWidth(200);
             if (ImGui.InputTextWithHint("##cmd", "/command args", ref cmd, 128)) { b.Command = cmd; changed = true; }
             ImGui.SameLine();
-            if (ImGui.SmallButton("Remove")) remove = i;
+            if (Widgets.Button("Remove", ButtonKind.Ghost)) remove = i;
 
             ImGui.PopID();
         }
 
         if (remove is { } r) { S.Buttons.RemoveAt(r); changed = true; }
 
-        if (ImGui.SmallButton("+ Add button"))
+        if (Widgets.Button("Add button", icon: Dalamud.Interface.FontAwesomeIcon.Plus))
         {
             S.Buttons.Add(new ButtonDef { Label = "New button" });
             changed = true;

@@ -1,11 +1,14 @@
 <Project Sdk="Dalamud.NET.Sdk/15.0.0">
 
   <PropertyGroup>
-    <Version>0.16.4.0</Version>
+    <Version>0.16.5.0</Version>
     <Description>A collection of small FFXIV UI/QoL tweaks.</Description>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
+
+  <!-- The look shared by all the plugins. The publish script copies it into the GitHub version. -->
+  <Import Project="AetherUI\AetherUI.props" />
 
 </Project>

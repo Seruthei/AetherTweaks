@@ -2,21 +2,17 @@ using System;
 using System.Linq;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
-using Dalamud.Interface.Utility.Raii;
-using Dalamud.Interface.Windowing;
+using Dalamud.Interface;
 using AetherTweaks.Tweaks;
 using AetherTweaks.UI;
 
 namespace AetherTweaks.Windows;
 
-public sealed class MainWindow : Window
+public sealed class MainWindow : AppWindow
 {
     private const string AllCategory = "All tweaks";
     private const string EnabledCategory = "Enabled";
     private const string DisabledCategory = "Disabled";
-    private const float SidebarWidth = 180f;
-    private const float HeaderHeight = 64f;
-
     private const string ChecklistsCategory = "Checklists";
     private const string CompletionCategory = "Completion";
 
@@ -26,113 +22,66 @@ public sealed class MainWindow : Window
     private string selectedCategory = AllCategory;
     private string search = string.Empty;
 
-    public MainWindow(TweakManager manager)
-        : base("AetherTweaks###AetherTweaksMain", ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse)
+    public MainWindow(TweakManager manager) : base("AetherTweaks", "AetherTweaksMain", new Vector2(860, 580), new Vector2(560, 340))
     {
         this.manager = manager;
         checklists = new ChecklistView(manager.Config);
         completion = new CompletionView(manager.Config);
-        Size = new Vector2(720, 480);
-        SizeCondition = ImGuiCond.FirstUseEver;
-        SizeConstraints = NormalConstraints;
     }
 
-    private static readonly WindowSizeConstraints NormalConstraints = new()
-    {
-        MinimumSize = new Vector2(560, 340),
-        MaximumSize = new Vector2(1600, 1400),
-    };
+    protected override object PageKey => selectedCategory;
 
-    // Minimised = only the header bar shows. The height it had is kept for when it's restored.
-    private bool minimized;
-    private float restoreHeight = 480;
-    private Vector2 lastSize = new(720, 480);
-    private Vector2? resizeTo;
+    protected override (string Text, Vector4 Color) Status =>
+        ($"{manager.Tweaks.Count(t => t.Enabled)} of {manager.Tweaks.Count} tweaks enabled", Theme.TextMuted);
 
-    private void ToggleMinimized()
+    protected override void DrawActions()
     {
-        minimized = !minimized;
-        if (minimized) restoreHeight = lastSize.Y;
-        resizeTo = new Vector2(lastSize.X, minimized ? HeaderHeight : Math.Max(restoreHeight, NormalConstraints.MinimumSize.Y));
-    }
-
-    public override void PreDraw()
-    {
-        Theme.Push();
-        SizeConstraints = minimized
-            ? new WindowSizeConstraints { MinimumSize = new Vector2(NormalConstraints.MinimumSize.X, HeaderHeight), MaximumSize = new Vector2(1600, HeaderHeight) }
-            : NormalConstraints;
-        if (resizeTo is { } size)
+        if (Minimized) return;
+        Widgets.Search("##search", ref search, selectedCategory switch
         {
-            Size = size;
-            SizeCondition = ImGuiCond.Always; // just this frame
-            resizeTo = null;
-        }
-        else
-        {
-            SizeCondition = ImGuiCond.FirstUseEver;
-        }
-        if (minimized) Flags |= ImGuiWindowFlags.NoResize;
-        else Flags &= ~ImGuiWindowFlags.NoResize;
+            ChecklistsCategory => "Search checklists",
+            CompletionCategory => "Search duties & quests",
+            _ => "Search tweaks",
+        }, Theme.Px(220));
     }
 
-    public override void PostDraw() => Theme.Pop();
-
-    public override void Draw()
-    {
-        lastSize = ImGui.GetWindowSize();
-        DrawHeader();
-        if (minimized) return;
-        DrawSidebar();
-        ImGui.SameLine(0, 0);
-        DrawContent();
-    }
-
-    // ------------------------------------------------------------------ header
+    // ------------------------------------------------------------------ logo
 
     /// <summary>
     /// The AetherTweaks crest: a faceted aether crystal floating over a little rune circle, with sparkles
-    /// that twinkle. Drawn in a 32x32 box.
+    /// that twinkle.
     /// </summary>
-    private static void DrawLogo(ImDrawListPtr dl, Vector2 min)
+    protected override void DrawLogo(ImDrawListPtr dl, Vector2 c, float radius)
     {
         var t = (float)ImGui.GetTime();
-        var box = new Vector2(32, 32);
-        dl.AddRectFilled(min, min + box, Theme.U32(Theme.Accent), 8f);
+        var s = radius / 16f; // drawn for a 32x32 box
+        Vector2 At(float x, float y) => c + new Vector2(x, y) * s;
+
+        Paint.Brand(dl, At(-16, -16), At(16, 16), 9f * s);
         // Soft glow in the middle so the crystal looks lit from within.
-        var c = min + box * 0.5f;
-        dl.AddCircleFilled(c + new Vector2(0, -1), 12f, Theme.U32(new Vector4(1, 1, 1, 0.10f)), 24);
+        dl.AddCircleFilled(At(0, -1), 12f * s, Theme.U32(new Vector4(1, 1, 1, 0.10f)), 24);
 
         // Rune circle the crystal hovers over (squashed ellipse = seen at an angle).
         var ringCol = Theme.U32(new Vector4(1f, 0.86f, 0.55f, 0.85f));
-        var ring = new Vector2[20];
-        for (var i = 0; i < ring.Length; i++)
-        {
-            var a = i / (float)ring.Length * MathF.Tau;
-            ring[i] = c + new Vector2(MathF.Cos(a) * 9f, 10f + MathF.Sin(a) * 2.6f);
-        }
-        for (var i = 0; i < ring.Length; i++)
-            dl.AddLine(ring[i], ring[(i + 1) % ring.Length], ringCol, 1.2f);
+        const int points = 20;
+        Vector2 Ring(int i) => At(MathF.Cos(i * MathF.Tau / points) * 9f, 10f + MathF.Sin(i * MathF.Tau / points) * 2.6f);
+        for (var i = 0; i < points; i++)
+            dl.AddLine(Ring(i), Ring(i + 1), ringCol, 1.2f * s);
 
         // Crystal: gently bobs up and down.
-        var o = c + new Vector2(0, -1.5f + MathF.Sin(t * 2f) * 1.2f);
-        var top = o + new Vector2(0, -12f);
-        var left = o + new Vector2(-6.5f, -3f);
-        var right = o + new Vector2(6.5f, -3f);
-        var bottom = o + new Vector2(0, 9f);
-        var mid = o + new Vector2(0.8f, -2f);
+        var bob = -1.5f + MathF.Sin(t * 2f) * 1.2f;
+        Vector2 top = At(0, bob - 12f), left = At(-6.5f, bob - 3f), right = At(6.5f, bob - 3f), bottom = At(0, bob + 9f), mid = At(0.8f, bob - 2f);
         dl.AddTriangleFilled(top, left, mid, Theme.U32(new Vector4(0.86f, 0.93f, 1f, 1f)));
         dl.AddTriangleFilled(top, mid, right, Theme.U32(new Vector4(1f, 1f, 1f, 1f)));
         dl.AddTriangleFilled(left, bottom, mid, Theme.U32(new Vector4(0.62f, 0.74f, 0.98f, 1f)));
         dl.AddTriangleFilled(mid, bottom, right, Theme.U32(new Vector4(0.76f, 0.84f, 1f, 1f)));
-        var edge = Theme.U32(new Vector4(0.25f, 0.20f, 0.45f, 0.55f));
-        dl.AddQuad(top, right, bottom, left, edge, 1f);
+        dl.AddQuad(top, right, bottom, left, Theme.U32(new Vector4(0.25f, 0.20f, 0.45f, 0.55f)), 1f);
         dl.AddLine(left, right, Theme.U32(new Vector4(0.25f, 0.20f, 0.45f, 0.30f)), 1f);
 
         // Twinkling sparkles.
-        Sparkle(dl, min + new Vector2(25.5f, 7.5f), 3.6f, 0.55f + 0.45f * MathF.Sin(t * 3.1f));
-        Sparkle(dl, min + new Vector2(6.5f, 9.5f), 2.4f, 0.55f + 0.45f * MathF.Sin(t * 2.3f + 2f));
-        Sparkle(dl, min + new Vector2(26f, 21f), 1.8f, 0.55f + 0.45f * MathF.Sin(t * 2.7f + 4f));
+        Sparkle(dl, At(9.5f, -8.5f), 3.6f * s, 0.55f + 0.45f * MathF.Sin(t * 3.1f));
+        Sparkle(dl, At(-9.5f, -6.5f), 2.4f * s, 0.55f + 0.45f * MathF.Sin(t * 2.3f + 2f));
+        Sparkle(dl, At(10f, 5f), 1.8f * s, 0.55f + 0.45f * MathF.Sin(t * 2.7f + 4f));
     }
 
     private static void Sparkle(ImDrawListPtr dl, Vector2 p, float r, float alpha)
@@ -143,169 +92,71 @@ public sealed class MainWindow : Window
         dl.AddQuadFilled(p + new Vector2(-r, 0), p + new Vector2(0, -w), p + new Vector2(r, 0), p + new Vector2(0, w), col);
     }
 
-    private void DrawHeader()
-    {
-        var dl = ImGui.GetWindowDrawList();
-        var winPos = ImGui.GetWindowPos();
-        var winWidth = ImGui.GetWindowWidth();
-
-        // Divider under the header (not when minimised: the header is the whole window).
-        if (!minimized)
-            dl.AddLine(winPos + new Vector2(0, HeaderHeight), winPos + new Vector2(winWidth, HeaderHeight), Theme.U32(Theme.Border), 1f);
-
-        // Accent logo block.
-        var logoMin = winPos + new Vector2(18, 16);
-        DrawLogo(dl, logoMin);
-
-        ImGui.SetCursorPos(new Vector2(62, 13));
-        Widgets.Heading("AetherTweaks", 1.35f, Theme.Text);
-
-        var enabled = manager.Tweaks.Count(t => t.Enabled);
-        ImGui.SetCursorPos(new Vector2(62, 37));
-        ImGui.PushStyleColor(ImGuiCol.Text, Theme.TextMuted);
-        ImGui.TextUnformatted($"{enabled} of {manager.Tweaks.Count} tweaks enabled");
-        ImGui.PopStyleColor();
-
-        // Search box, minimise and close buttons on the right.
-        const float closeSize = 28f;
-        const float searchWidth = 200f;
-        var buttonsW = closeSize * 2 + 4;
-        if (!minimized)
-        {
-            ImGui.SetCursorPos(new Vector2(winWidth - buttonsW - 16 - searchWidth - 10, (HeaderHeight - ImGui.GetFrameHeight()) * 0.5f));
-            ImGui.SetNextItemWidth(searchWidth);
-            ImGui.InputTextWithHint("##search", selectedCategory == ChecklistsCategory ? "Search checklists…" : selectedCategory == CompletionCategory ? "Search duties & quests…" : "Search tweaks…", ref search, 64);
-        }
-
-        ImGui.SetCursorPos(new Vector2(winWidth - buttonsW - 16, (HeaderHeight - closeSize) * 0.5f));
-        if (Widgets.MinimizeButton("##minimize", closeSize, minimized))
-            ToggleMinimized();
-        ImGui.SameLine(0, 4);
-        if (Widgets.CloseButton("##close", closeSize))
-            IsOpen = false;
-
-        // Double-click an empty part of the header to minimise / restore.
-        var mouse = ImGui.GetMousePos();
-        if (ImGui.IsWindowHovered() && !ImGui.IsAnyItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left)
-            && mouse.Y >= winPos.Y && mouse.Y <= winPos.Y + HeaderHeight)
-            ToggleMinimized();
-
-        ImGui.SetCursorPos(new Vector2(0, HeaderHeight + 1));
-    }
-
     // ------------------------------------------------------------------ sidebar
 
-    private void DrawSidebar()
+    protected override void DrawNav()
     {
-        var height = ImGui.GetContentRegionAvail().Y;
-        var dl = ImGui.GetWindowDrawList();
-        var start = ImGui.GetCursorScreenPos();
-        dl.AddRectFilled(start, start + new Vector2(SidebarWidth, height), Theme.U32(Theme.Sidebar), 12f, ImDrawFlags.RoundCornersBottomLeft);
-        dl.AddLine(start + new Vector2(SidebarWidth, 0), start + new Vector2(SidebarWidth, height), Theme.U32(Theme.Border), 1f);
+        NavSection("Browse");
+        Entry(AllCategory, FontAwesomeIcon.ThLarge, manager.Tweaks.Count);
+        Entry(EnabledCategory, FontAwesomeIcon.ToggleOn, manager.Tweaks.Count(t => t.Enabled));
+        Entry(DisabledCategory, FontAwesomeIcon.ToggleOff, manager.Tweaks.Count(t => !t.Enabled));
 
-        using (ImRaii.Child("##sidebar", new Vector2(SidebarWidth, height), false))
-        {
-            ImGui.SetCursorPos(new Vector2(10, 12));
-            ImGui.BeginGroup();
-            ImGui.PushItemWidth(SidebarWidth - 20);
+        NavSection("Categories");
+        foreach (var group in manager.Tweaks.GroupBy(t => t.Category).OrderBy(g => g.Key))
+            Entry(group.Key, CategoryIcon(group.Key), group.Count());
 
-            ImGui.SetCursorPosX(18);
-            ImGui.PushStyleColor(ImGuiCol.Text, Theme.TextFaint);
-            ImGui.TextUnformatted("BROWSE");
-            ImGui.PopStyleColor();
+        NavSection("Planner");
+        Entry(ChecklistsCategory, FontAwesomeIcon.Tasks, checklists.OpenCount);
+        Entry(CompletionCategory, FontAwesomeIcon.Trophy, completion.OpenCount);
 
-            NavEntry(AllCategory, manager.Tweaks.Count);
-            NavEntry(EnabledCategory, manager.Tweaks.Count(t => t.Enabled));
-            NavEntry(DisabledCategory, manager.Tweaks.Count(t => !t.Enabled));
-
-            ImGui.Dummy(new Vector2(0, 6));
-            ImGui.SetCursorPosX(18);
-            ImGui.PushStyleColor(ImGuiCol.Text, Theme.TextFaint);
-            ImGui.TextUnformatted("CATEGORIES");
-            ImGui.PopStyleColor();
-
-            foreach (var group in manager.Tweaks.GroupBy(t => t.Category).OrderBy(g => g.Key))
-                NavEntry(group.Key, group.Count());
-
-            ImGui.Dummy(new Vector2(0, 6));
-            ImGui.SetCursorPosX(18);
-            ImGui.PushStyleColor(ImGuiCol.Text, Theme.TextFaint);
-            ImGui.TextUnformatted("PLANNER");
-            ImGui.PopStyleColor();
-            NavEntry(ChecklistsCategory, checklists.OpenCount);
-            NavEntry(CompletionCategory, completion.OpenCount);
-
-            if (SupportLinks.Active.Length > 0)
-            {
-                ImGui.Dummy(new Vector2(0, 6));
-                ImGui.SetCursorPosX(18);
-                ImGui.PushStyleColor(ImGuiCol.Text, Theme.TextFaint);
-                ImGui.TextUnformatted("SUPPORT");
-                ImGui.PopStyleColor();
-                foreach (var (label, url) in SupportLinks.Active)
-                {
-                    ImGui.SetCursorPosX(10);
-                    Widgets.NavLink(label, url, SidebarWidth - 20);
-                }
-            }
-
-            ImGui.PopItemWidth();
-            ImGui.EndGroup();
-        }
+        if (SupportLinks.Active.Length == 0) return;
+        NavSection("Support");
+        foreach (var (label, url) in SupportLinks.Active)
+            NavLink(label, url, label.Contains("Coffee") ? FontAwesomeIcon.Coffee : FontAwesomeIcon.Heart);
     }
 
-    private void NavEntry(string category, int count)
+    private void Entry(string category, FontAwesomeIcon icon, int count)
     {
-        ImGui.SetCursorPosX(10);
-        ImGui.PushID(category);
-        if (Widgets.NavItem(category, count, selectedCategory == category, SidebarWidth - 20))
-            selectedCategory = category;
-        ImGui.PopID();
+        if (Nav(category, icon, selectedCategory == category, count)) selectedCategory = category;
     }
+
+    private static FontAwesomeIcon CategoryIcon(string category) => category switch
+    {
+        "General" => FontAwesomeIcon.SlidersH,
+        "Inventory" => FontAwesomeIcon.BoxOpen,
+        "Items" => FontAwesomeIcon.Gem,
+        "Market Board" => FontAwesomeIcon.Store,
+        "Party List" => FontAwesomeIcon.Users,
+        "Weekly" => FontAwesomeIcon.CalendarAlt,
+        _ => FontAwesomeIcon.Cube,
+    };
 
     // ------------------------------------------------------------------ content
 
-    private void DrawContent()
+    protected override void DrawPage(float width)
     {
-        using (ImRaii.Child("##content", new Vector2(0, 0), false))
+        if (selectedCategory == ChecklistsCategory) { checklists.Draw(width, search); return; }
+        if (selectedCategory == CompletionCategory) { completion.Draw(width, search); return; }
+
+        Widgets.PageTitle(selectedCategory);
+        var tweaks = manager.Tweaks.Where(MatchesFilter).ToList();
+        if (tweaks.Count == 0)
         {
-            ImGui.SetCursorPos(new Vector2(20, 16));
-            // 20px margin on both sides of the card column.
-            var width = ImGui.GetContentRegionAvail().X - 20;
-
-            ImGui.BeginGroup();
-            if (selectedCategory == ChecklistsCategory)
+            if (search.Length > 0)
             {
-                checklists.Draw(width, search);
-                ImGui.Dummy(new Vector2(0, 12));
-                ImGui.EndGroup();
-                return;
+                if (Widgets.Empty(width, FontAwesomeIcon.Search, "No tweaks found", $"Nothing here matches \"{search}\".", "Clear search")) search = string.Empty;
             }
-            if (selectedCategory == CompletionCategory)
-            {
-                completion.Draw(width, search);
-                ImGui.Dummy(new Vector2(0, 12));
-                ImGui.EndGroup();
-                return;
-            }
+            else if (selectedCategory == DisabledCategory)
+                Widgets.Empty(width, FontAwesomeIcon.Check, "All on", "Every tweak is switched on.");
+            else if (Widgets.Empty(width, FontAwesomeIcon.ToggleOff, "Nothing switched on yet", "Switch on the tweaks you want and they'll show up here.", "See all tweaks"))
+                selectedCategory = AllCategory;
+        }
 
-            Widgets.Heading(selectedCategory, 1.15f, Theme.Text);
-            ImGui.Dummy(new Vector2(0, 2));
-
-            var tweaks = manager.Tweaks.Where(MatchesFilter).ToList();
-            if (tweaks.Count == 0)
-                Widgets.Faint(search.Length > 0 ? "No tweaks match your search."
-                    : selectedCategory == DisabledCategory ? "Every tweak is switched on." : "Nothing here yet.");
-
-            foreach (var tweak in tweaks)
-            {
-                ImGui.PushID(tweak.Key);
-                DrawTweakCard(tweak, width);
-                ImGui.PopID();
-            }
-
-            ImGui.Dummy(new Vector2(0, 12));
-            ImGui.EndGroup();
+        foreach (var tweak in tweaks)
+        {
+            ImGui.PushID(tweak.Key);
+            DrawTweakCard(tweak, width);
+            ImGui.PopID();
         }
     }
 
@@ -329,58 +180,44 @@ public sealed class MainWindow : Window
     private void DrawTweakCard(Tweak tweak, float width)
     {
         Widgets.BeginCard(width);
-
         var rowY = ImGui.GetCursorScreenPos().Y;
-        var toggleW = ImGui.GetFrameHeight() * 1.85f;
+        var textRight = Widgets.CardInnerRight - Widgets.ToggleWidth - Theme.Px(16);
 
-        // Title + category pill
-        Widgets.Heading(tweak.Name, 1.08f, Theme.Text);
-        ImGui.SameLine();
-        CategoryPill(tweak.Category);
-        var afterTitleY = ImGui.GetItemRectMax().Y;
+        Widgets.Heading(tweak.Name, TextSize.Section);
+        // The category is only worth repeating where different ones are mixed.
+        if (selectedCategory != tweak.Category)
+        {
+            ImGui.SameLine();
+            ImGui.SetCursorPosY(ImGui.GetCursorPosY() + Theme.Px(1));
+            Widgets.Pill(tweak.Category, Theme.AccentHover);
+        }
 
-        // Toggle pinned to the right edge of the card, on the title row.
-        var enabled = tweak.Enabled;
-        ImGui.SetCursorScreenPos(new Vector2(Widgets.CardInnerRight - toggleW, rowY));
-        if (Widgets.Toggle("##enabled", ref enabled))
-            manager.SetEnabled(tweak, enabled);
-        var afterToggleY = ImGui.GetItemRectMax().Y;
-
-        // Back to the left column, below whichever was taller.
-        ImGui.SetCursorScreenPos(new Vector2(Widgets.CardInnerLeft, Math.Max(afterTitleY, afterToggleY) + 4));
-
-        // Description, wrapped before the toggle column.
-        ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + Widgets.CardInnerWidth - toggleW - 16);
+        ImGui.PushTextWrapPos(textRight - ImGui.GetWindowPos().X + ImGui.GetScrollX());
         ImGui.PushStyleColor(ImGuiCol.Text, Theme.TextMuted);
         ImGui.TextUnformatted(tweak.Description);
         ImGui.PopStyleColor();
         ImGui.PopTextWrapPos();
 
-        // Settings (only while enabled)
+        // Switch pinned to the right edge of the card, on the title row.
+        var next = ImGui.GetCursorScreenPos();
+        var enabled = tweak.Enabled;
+        ImGui.SetCursorScreenPos(new Vector2(Widgets.CardInnerRight - Widgets.ToggleWidth, rowY - Theme.Px(3)));
+        if (Widgets.Toggle("##enabled", ref enabled))
+            manager.SetEnabled(tweak, enabled);
+        ImGui.SetCursorScreenPos(next);
+
         if (tweak.Enabled && tweak.HasSettings)
         {
-            ImGui.Dummy(new Vector2(0, 2));
-            var p = ImGui.GetCursorScreenPos();
-            ImGui.GetWindowDrawList().AddLine(p, p + new Vector2(Widgets.CardInnerWidth, 0), Theme.U32(Theme.Border), 1f);
-            ImGui.Dummy(new Vector2(0, 4));
-
-            ImGui.PushItemWidth(Math.Min(260, Widgets.CardInnerWidth));
-            if (tweak.DrawSettings())
-                manager.Config.Save();
-            ImGui.PopItemWidth();
+            Widgets.Divider();
+            if (Widgets.Fold("Settings", openAtFirst: false))
+            {
+                ImGui.PushItemWidth(Math.Min(Theme.Px(260), Widgets.CardInnerWidth));
+                if (tweak.DrawSettings())
+                    manager.Config.Save();
+                ImGui.PopItemWidth();
+            }
         }
 
         Widgets.EndCard(tweak.Enabled);
-    }
-
-    private static void CategoryPill(string text)
-    {
-        var dl = ImGui.GetWindowDrawList();
-        var size = ImGui.CalcTextSize(text);
-        var pad = new Vector2(8, 2);
-        var pos = ImGui.GetCursorScreenPos() + new Vector2(2, 3);
-        dl.AddRectFilled(pos, pos + size + pad * 2, Theme.U32(Theme.AccentSoft), 999f);
-        dl.AddText(pos + pad, Theme.U32(Theme.AccentHover), text);
-        ImGui.Dummy(size + pad * 2 + new Vector2(2, 0));
     }
 }

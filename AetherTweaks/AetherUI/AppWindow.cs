@@ -1,0 +1,288 @@
+using System;
+using System.Collections.Generic;
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
+using Dalamud.Interface;
+using Dalamud.Interface.Windowing;
+
+namespace AetherUI;
+
+/// <summary>
+/// A plugin's main window: a header with logo, status line, buttons, minimize and close; a sidebar; and a page
+/// that scrolls. A plugin fills in DrawLogo, DrawNav and DrawPage and overrides the rest only if it needs it.
+/// </summary>
+public abstract class AppWindow : Window
+{
+    private const ImGuiWindowFlags Chrome = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
+    private static readonly Vector2 Largest = new(4000, 4000);
+
+    private readonly string title;
+    private readonly Vector2 smallest;
+
+    // Sizes here are before Dalamud's UI scale: its Window class multiplies by that itself.
+    private Vector2 fullSize;
+    private Vector2? resizeTo;
+
+    private float actionsWidth;
+    private object? shownPage;
+    private readonly Dictionary<object, float> scrolls = new();
+    private float pageAlpha = 1;
+    private bool compact;
+    private bool firstNav;
+
+    protected AppWindow(string title, string id, Vector2 size, Vector2 smallest) : base($"{title}###{id}", Chrome)
+    {
+        this.title = title;
+        this.smallest = smallest;
+        fullSize = size;
+        Size = size;
+        SizeCondition = ImGuiCond.FirstUseEver;
+        SizeConstraints = new WindowSizeConstraints { MinimumSize = smallest, MaximumSize = Largest };
+    }
+
+    // ------------------------------------------------------------------ what a plugin fills in
+
+    /// <summary>Draw the logo inside this circle.</summary>
+    protected abstract void DrawLogo(ImDrawListPtr dl, Vector2 center, float radius);
+
+    /// <summary>List the sidebar's entries with NavSection, Nav and NavLink.</summary>
+    protected abstract void DrawNav();
+
+    /// <summary>Draw the current page, this many pixels wide.</summary>
+    protected abstract void DrawPage(float width);
+
+    /// <summary>Whatever identifies the current page. When it changes, the page fades in, scrolled to where you left it.</summary>
+    protected abstract object PageKey { get; }
+
+    /// <summary>The line under the title.</summary>
+    protected virtual (string Text, Vector4 Color) Status => ("", Theme.TextMuted);
+
+    /// <summary>Draws the status line. Override to make it do more than show Status.</summary>
+    protected virtual void DrawStatus(float width)
+    {
+        var (text, color) = Status;
+        if (text.Length == 0) return;
+        var shown = Widgets.Fit(text, width);
+        Widgets.Colored(shown, color);
+        if (shown != text) Widgets.Tip(text);
+    }
+
+    /// <summary>Buttons at the right of the header, next to each other with ImGui.SameLine().</summary>
+    protected virtual void DrawActions() { }
+
+    /// <summary>Progress from 0 to 1 along the bottom of the header, or null when nothing is running.</summary>
+    protected virtual float? Progress => null;
+
+    protected virtual ImGuiWindowFlags PageFlags => ImGuiWindowFlags.None;
+
+    /// <summary>Called inside the scrolling area before the page, for anything that reads or sets the scroll position.</summary>
+    protected virtual void BeforePage() { }
+
+    /// <summary>Called first every frame, also while minimized.</summary>
+    protected virtual void Tick() { }
+
+    // ------------------------------------------------------------------ minimizing
+
+    private static float HeaderHeight => Theme.Px(66);
+
+    /// <summary>Folded down to just the header.</summary>
+    protected bool Minimized { get; private set; }
+
+    protected void SetMinimized(bool on)
+    {
+        if (on == Minimized) return;
+        Minimized = on;
+        resizeTo = on ? fullSize with { Y = HeaderHeight / Theme.Scale } : fullSize;
+    }
+
+    // ------------------------------------------------------------------ drawing
+
+    public override void PreDraw()
+    {
+        Theme.Push();
+        float bar = HeaderHeight / Theme.Scale;
+        SizeConstraints = Minimized
+            ? new WindowSizeConstraints { MinimumSize = new Vector2(Math.Min(smallest.X, 560), bar), MaximumSize = new Vector2(Largest.X, bar) }
+            : new WindowSizeConstraints { MinimumSize = smallest, MaximumSize = Largest };
+        if (resizeTo is { } size)
+        {
+            (Size, SizeCondition, resizeTo) = (size, ImGuiCond.Always, null); // just this frame
+        }
+        else SizeCondition = ImGuiCond.FirstUseEver;
+    }
+
+    public override void PostDraw() => Theme.Pop();
+
+    public sealed override void Draw()
+    {
+        Widgets.Reset();
+        // The window itself has no padding, but its menus and tooltips should.
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Theme.Px(12, 10));
+        try
+        {
+            Tick();
+            var size = ImGui.GetWindowSize() / Theme.Scale;
+            if (!Minimized) { if (resizeTo == null) fullSize = size; }
+            else fullSize.X = size.X;
+
+            DrawHeader();
+            if (Minimized) return;
+            DrawSidebar();
+            ImGui.SameLine(0, 0);
+            DrawContent();
+            Toasts.Render();
+        }
+        finally { ImGui.PopStyleVar(); }
+    }
+
+    private void DrawHeader()
+    {
+        var dl = ImGui.GetWindowDrawList();
+        var pos = ImGui.GetWindowPos();
+        float w = ImGui.GetWindowWidth(), h = HeaderHeight, s = Theme.Scale;
+
+        // A hint of the brand colors behind the logo, fading out across the header.
+        Paint.Gradient(dl, pos, pos + new Vector2(w, h), Theme.Alpha(Theme.Accent, 0.13f), Theme.Alpha(Theme.Blue, 0.015f), Theme.Px(12),
+                      Minimized ? ImDrawFlags.RoundCornersAll : ImDrawFlags.RoundCornersTop);
+        if (!Minimized) dl.AddLine(pos + new Vector2(0, h), pos + new Vector2(w, h), Theme.U32(Theme.Border), 1f);
+        if (Progress is { } p)
+        {
+            float bottom = Minimized ? h - 1 : h + s;
+            Paint.Brand(dl, pos + new Vector2(0, bottom - 3 * s), pos + new Vector2(w * Math.Clamp(p, 0, 1), bottom), 0, 1);
+        }
+        DrawLogo(dl, pos + new Vector2(34 * s, h * 0.5f), 17 * s);
+
+        // Minimize and close, then the plugin's buttons to the left of them.
+        float round = 28 * s, right = w - 14 * s - round * 2 - 2 * s;
+        ImGui.SetCursorPos(new Vector2(right, (h - round) * 0.5f));
+        if (Widgets.MinimizeButton("##minimize", round, Minimized)) SetMinimized(!Minimized);
+        ImGui.SameLine(0, 2 * s);
+        if (Widgets.CloseButton("##close", round)) IsOpen = false;
+        Widgets.Tip("Close");
+
+        // They're placed by how wide they were last frame, so nobody has to add up button widths.
+        bool unknown = actionsWidth <= 0;
+        if (unknown) ImGui.PushStyleVar(ImGuiStyleVar.Alpha, 0f);
+        ImGui.SetCursorPos(new Vector2(right - 12 * s - actionsWidth, (h - ImGui.GetFrameHeight()) * 0.5f));
+        float from = ImGui.GetCursorScreenPos().X;
+        ImGui.BeginGroup();
+        DrawActions();
+        ImGui.EndGroup();
+        actionsWidth = Math.Max(1, ImGui.GetItemRectMax().X - from);
+        if (unknown) ImGui.PopStyleVar();
+
+        float titleH, textX = 64 * s;
+        using (Fonts.Push(TextSize.Title, title)) titleH = ImGui.GetTextLineHeight();
+        float top = (h - titleH - ImGui.GetTextLineHeight() - 2 * s) * 0.5f;
+        ImGui.SetCursorPos(new Vector2(textX, top));
+        Widgets.Heading(title);
+        ImGui.SetCursorPos(new Vector2(textX, top + titleH + 2 * s));
+        DrawStatus(right - 12 * s - actionsWidth - textX - 16 * s);
+
+        // Double-click an empty part of the header to minimize or restore.
+        if (ImGui.IsWindowHovered() && !ImGui.IsAnyItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left)
+            && ImGui.GetMousePos().Y <= pos.Y + h)
+            SetMinimized(!Minimized);
+
+        ImGui.SetCursorPos(new Vector2(0, h + 1));
+    }
+
+    private float SidebarWidth => Theme.Px(compact ? 58 : 196);
+
+    private void DrawSidebar()
+    {
+        // In a narrow window the sidebar shrinks to icons, leaving the room to the page.
+        compact = ImGui.GetWindowWidth() < Theme.Px(680);
+        float w = SidebarWidth, h = ImGui.GetContentRegionAvail().Y;
+        var dl = ImGui.GetWindowDrawList();
+        var p = ImGui.GetCursorScreenPos();
+        dl.AddRectFilled(p, p + new Vector2(w, h), Theme.U32(Theme.Sidebar), Theme.Px(12), ImDrawFlags.RoundCornersBottomLeft);
+        dl.AddLine(p + new Vector2(w, 0), p + new Vector2(w, h), Theme.U32(Theme.Border), 1f);
+
+        if (ImGui.BeginChild("##sidebar", new Vector2(w, h), false, compact ? ImGuiWindowFlags.NoScrollbar : ImGuiWindowFlags.None))
+        {
+            ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, Theme.Px(8, 3));
+            Widgets.Space(6);
+            firstNav = true;
+            DrawNav();
+            Widgets.Space(6);
+            ImGui.PopStyleVar();
+        }
+        ImGui.EndChild();
+    }
+
+    private void DrawContent()
+    {
+        var key = PageKey;
+        bool turned = !Equals(key, shownPage);
+        if (turned)
+        {
+            pageAlpha = shownPage == null ? 1 : 0.25f;
+            shownPage = key;
+        }
+        pageAlpha = Math.Min(1, pageAlpha + ImGui.GetIO().DeltaTime * 7);
+
+        if (ImGui.BeginChild("##content", Vector2.Zero, false, PageFlags))
+        {
+            if (turned) ImGui.SetScrollY(scrolls.GetValueOrDefault(key));
+            else scrolls[key] = ImGui.GetScrollY();
+            BeforePage();
+            float margin = Theme.Px(20);
+            ImGui.SetCursorPos(new Vector2(margin, Theme.Px(16)));
+            float width = ImGui.GetContentRegionAvail().X - margin;
+            Widgets.SetPage(ImGui.GetCursorScreenPos().X + width);
+            ImGui.PushStyleVar(ImGuiStyleVar.Alpha, ImGui.GetStyle().Alpha * pageAlpha);
+            ImGui.BeginGroup();
+            try { DrawPage(width); }
+            finally
+            {
+                Widgets.Space(12);
+                ImGui.EndGroup();
+                ImGui.PopStyleVar();
+            }
+        }
+        ImGui.EndChild();
+    }
+
+    // ------------------------------------------------------------------ sidebar entries
+
+    /// <summary>A label above a group of sidebar entries.</summary>
+    protected void NavSection(string label)
+    {
+        if (compact)
+        {
+            if (!firstNav)
+            {
+                Widgets.Space(3);
+                var p = ImGui.GetCursorScreenPos();
+                ImGui.GetWindowDrawList().AddLine(p + Theme.Px(16, 0), p + new Vector2(SidebarWidth - Theme.Px(16), 0), Theme.U32(Theme.Border), 1f);
+                Widgets.Space(3);
+            }
+        }
+        else
+        {
+            if (!firstNav) Widgets.Space(8);
+            ImGui.SetCursorPosX(Theme.Px(20));
+            Widgets.Colored(label, Theme.TextFaint);
+            Widgets.Space(1);
+        }
+        firstNav = false;
+    }
+
+    /// <summary>
+    /// A sidebar entry. Returns true when clicked. Count -1 shows no number. Give it a badge color when a number
+    /// above 0 means there's something to do.
+    /// </summary>
+    protected bool Nav(string label, FontAwesomeIcon icon, bool selected, int count = -1, Vector4? badge = null)
+    {
+        ImGui.SetCursorPosX(Theme.Px(10));
+        return Widgets.NavItem(label, count, selected, SidebarWidth - Theme.Px(20), badge, icon, compact);
+    }
+
+    /// <summary>A sidebar entry that opens a web page.</summary>
+    protected void NavLink(string label, string url, FontAwesomeIcon icon)
+    {
+        ImGui.SetCursorPosX(Theme.Px(10));
+        Widgets.NavLink(label, url, SidebarWidth - Theme.Px(20), icon, compact);
+    }
+}

@@ -198,7 +198,7 @@ namespace AetherTweaks.Windows
         private void DrawTopBar(float left, float right)
         {
             var y = ImGui.GetCursorScreenPos().Y;
-            Widgets.Heading("Completion", 1.15f, Theme.Text);
+            Widgets.Heading("Completion");
             ImGui.SameLine();
             ImGui.SetCursorScreenPos(new Vector2(ImGui.GetCursorScreenPos().X, y + 3));
             ImGui.PushStyleColor(ImGuiCol.Text, Theme.TextFaint);
@@ -206,7 +206,7 @@ namespace AetherTweaks.Windows
             ImGui.PopStyleColor();
 
             const string toggleLabel = "Hide done";
-            var toggleW = ImGui.GetFrameHeight() * 1.85f + 8 + ImGui.CalcTextSize(toggleLabel).X;
+            var toggleW = Widgets.ToggleWidth + 8 + ImGui.CalcTextSize(toggleLabel).X;
             ImGui.SetCursorScreenPos(new Vector2(right - toggleW, y));
             var hide = Data.HideDone;
             if (Widgets.ToggleRow(toggleLabel, ref hide))
@@ -404,7 +404,7 @@ namespace AetherTweaks.Windows
             var hidden = Data.Hidden.Contains(e.Key);
             var flagged = Data.InProgress.Contains(e.Key);
             var inProgress = InProgress(e);
-            var iconsW = 2 * (ChecklistView.IconSize + 2);
+            var iconsW = 2 * (Widgets.IconSize + 2);
 
             ImGui.SetCursorScreenPos(start);
             // The row's click area stops short of the flag / hide buttons on the right.
@@ -422,7 +422,7 @@ namespace AetherTweaks.Windows
             if (inProgress)
                 dl.AddRectFilled(start - new Vector2(4, 1), new Vector2(start.X - 1, start.Y + lineH + 1), Theme.U32(ProgressColour), 2f);
 
-            ChecklistView.CheckBox(start, lineH, done, hovered);
+            Widgets.CheckMark(start, lineH, done, hovered);
             var textPos = new Vector2(left + lineH + 8, start.Y);
             var nameColour = hidden ? Theme.TextFaint with { W = 0.6f } : done ? Theme.TextFaint : Theme.Text;
             dl.AddText(textPos, Theme.U32(nameColour), e.Name);
@@ -445,11 +445,11 @@ namespace AetherTweaks.Windows
             if (rowHot)
             {
                 ImGui.SetCursorScreenPos(new Vector2(right - iconsW + 4, start.Y - 3));
-                if (ChecklistView.IconButton("##flag", FontAwesomeIcon.Flag, flagged ? "Remove the in-progress flag" : "Flag as in progress",
+                if (Widgets.IconButton("##flag", FontAwesomeIcon.Flag, flagged ? "Remove the in-progress flag" : "Flag as in progress",
                         flagged ? ProgressColour : null))
                     ToggleSet(Data.InProgress, e.Key);
                 ImGui.SameLine(0, 2);
-                if (ChecklistView.IconButton("##hide", hidden ? FontAwesomeIcon.Eye : FontAwesomeIcon.EyeSlash,
+                if (Widgets.IconButton("##hide", hidden ? FontAwesomeIcon.Eye : FontAwesomeIcon.EyeSlash,
                         hidden ? "Bring it back" : "Hide for later (leaves the lists and counts)"))
                     ToggleSet(Data.Hidden, e.Key);
             }

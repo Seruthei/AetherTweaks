@@ -18,6 +18,7 @@ public sealed class Plugin : IDalamudPlugin
     public Plugin(IDalamudPluginInterface pluginInterface)
     {
         pluginInterface.Create<Services>();
+        Fonts.Init(pluginInterface);
 
         config = pluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
 
@@ -49,6 +50,7 @@ public sealed class Plugin : IDalamudPlugin
         Services.PluginInterface.UiBuilder.OpenConfigUi -= mainWindow.Toggle;
         Services.PluginInterface.UiBuilder.OpenMainUi -= mainWindow.Toggle;
         windowSystem.RemoveAllWindows();
+        Fonts.Dispose();
 
         // Disables every tweak so the game is put back the way we found it.
         tweakManager.Dispose();
