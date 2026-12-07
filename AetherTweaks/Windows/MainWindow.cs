@@ -235,6 +235,20 @@ public sealed class MainWindow : Window
             NavEntry(ChecklistsCategory, checklists.OpenCount);
             NavEntry(CompletionCategory, completion.OpenCount);
 
+            if (SupportLinks.Active.Length > 0)
+            {
+                ImGui.Dummy(new Vector2(0, 6));
+                ImGui.SetCursorPosX(18);
+                ImGui.PushStyleColor(ImGuiCol.Text, Theme.TextFaint);
+                ImGui.TextUnformatted("SUPPORT");
+                ImGui.PopStyleColor();
+                foreach (var (label, url) in SupportLinks.Active)
+                {
+                    ImGui.SetCursorPosX(10);
+                    Widgets.NavLink(label, url, SidebarWidth - 20);
+                }
+            }
+
             ImGui.PopItemWidth();
             ImGui.EndGroup();
         }

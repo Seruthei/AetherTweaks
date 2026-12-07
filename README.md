@@ -77,6 +77,14 @@ Dalamud reloads the plugin automatically when you rebuild.
 A lesson learned the hard way: never write through a game UI pointer you saved earlier (on disable,
 unload, etc.). The game may have freed it. Look the node up in the live window again first.
 
+## Support
+
+AetherTweaks is free and every feature stays free. If you'd like to say thanks, you can leave a tip on
+[Buy Me a Coffee](https://buymeacoffee.com/seruthei) or support it monthly on
+[Patreon](https://www.patreon.com/seruthei).
+
+This is an unofficial fan project, not affiliated with or endorsed by Square Enix.
+
 ## License
 
 MIT; see [LICENSE](LICENSE).

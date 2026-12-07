@@ -115,6 +115,35 @@ internal static class Widgets
         return clicked;
     }
 
+    /// <summary>Sidebar entry that opens a web page; hovering shows the address.</summary>
+    public static void NavLink(string label, string url, float width)
+    {
+        var dl = ImGui.GetWindowDrawList();
+        var pos = ImGui.GetCursorScreenPos();
+        var size = new Vector2(width, ImGui.GetFrameHeight() + 6f);
+
+        var clicked = ImGui.InvisibleButton($"##link_{label}", size);
+        var hovered = ImGui.IsItemHovered();
+        if (hovered)
+        {
+            ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
+            ImGui.SetTooltip($"Opens {url} in your browser");
+            dl.AddRectFilled(pos, pos + size, Theme.U32(Theme.CardHover), 6f);
+        }
+
+        var textY = pos.Y + (size.Y - ImGui.GetTextLineHeight()) * 0.5f;
+        dl.AddText(new Vector2(pos.X + 12, textY), Theme.U32(hovered ? Theme.Text : Theme.TextMuted), label);
+
+        // Small "opens elsewhere" arrow on the right.
+        var tip = new Vector2(pos.X + size.X - 10, pos.Y + size.Y * 0.5f - 4);
+        var col = Theme.U32(hovered ? Theme.Text : Theme.TextFaint);
+        dl.AddLine(tip + new Vector2(-8, 8), tip, col, 1.4f);
+        dl.AddLine(tip + new Vector2(-6, 0), tip, col, 1.4f);
+        dl.AddLine(tip + new Vector2(0, 6), tip, col, 1.4f);
+
+        if (clicked) Dalamud.Utility.Util.OpenLink(url);
+    }
+
     /// <summary>A small round "×" button drawn with lines. Returns true when clicked.</summary>
     public static bool CloseButton(string id, float size)
     {
