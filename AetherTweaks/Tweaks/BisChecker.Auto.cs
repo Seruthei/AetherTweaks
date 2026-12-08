@@ -81,8 +81,8 @@ public sealed partial class BisChecker
         return new UpgradePlan(InOrder(ready), InOrder(leftOut), later);
     }
 
-    /// <summary>Jobs in the game's order, then retainers by name; best item first for each.</summary>
-    private static List<Upgrade> InOrder(List<Upgrade> list) => list
+    /// <summary>Jobs in your order, then retainers by name; best item first for each.</summary>
+    private List<Upgrade> InOrder(List<Upgrade> list) => list
         .OrderBy(x => x.To.Retainer == 0 ? 0 : 1)
         .ThenBy(x => x.To.Retainer == 0 ? JobSortKey(x.To.Job) : 0)
         .ThenBy(x => x.To.Label)

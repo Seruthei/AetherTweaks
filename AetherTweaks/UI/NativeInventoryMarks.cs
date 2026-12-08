@@ -34,8 +34,8 @@ internal static unsafe class NativeInventoryMarks
     /// <summary>Returns the mark picture for an item (from <see cref="Picture"/>), or 0 for none.</summary>
     public delegate nint Provider(uint itemId, bool hq);
 
-    /// <summary>Per corner, each tweak's provider by owner name. The first one with a mark for an item wins.</summary>
-    private static readonly Dictionary<(Corner Corner, string Owner), Provider> Providers = new();
+    /// <summary>Per corner, each tweak's provider by owner name. The first one with a mark for an item wins; those marked First are asked before the rest.</summary>
+    private static readonly Dictionary<(Corner Corner, string Owner), (Provider Ask, bool First)> Providers = new();
 
     private static readonly string[] GridAddons =
     {
@@ -59,10 +59,10 @@ internal static unsafe class NativeInventoryMarks
     // ------------------------------------------------------------------ registration
 
     /// <summary>Registers (or, with null, removes) a tweak's marks for one corner. Owner = the tweak's key.</summary>
-    public static void SetProvider(Corner corner, string owner, Provider? provider)
+    public static void SetProvider(Corner corner, string owner, Provider? provider, bool first = false)
     {
         if (provider == null) Providers.Remove((corner, owner));
-        else Providers[(corner, owner)] = provider;
+        else Providers[(corner, owner)] = (provider, first);
 
         if (Providers.Count > 0 && !listening)
         {
@@ -139,19 +139,25 @@ internal static unsafe class NativeInventoryMarks
                 }
             }
 
-            Show((AtkImageNode*)tl, itemId == 0 ? 0 : Ask(Corner.TopLeft, itemId, hq));
-            Show((AtkImageNode*)tr, itemId == 0 ? 0 : Ask(Corner.TopRight, itemId, hq));
+            Show((AtkImageNode*)tl, itemId == 0 ? 0 : Ask(Corner.TopLeft, itemId, hq), false);
+            Show((AtkImageNode*)tr, itemId == 0 ? 0 : Ask(Corner.TopRight, itemId, hq), true);
         }
     }
 
     private static nint Ask(Corner corner, uint itemId, bool hq)
     {
+        var pic = Ask(corner, itemId, hq, true);
+        return pic != 0 ? pic : Ask(corner, itemId, hq, false);
+    }
+
+    private static nint Ask(Corner corner, uint itemId, bool hq, bool first)
+    {
         foreach (var ((c, owner), p) in Providers)
         {
-            if (c != corner) continue;
+            if (c != corner || p.First != first) continue;
             try
             {
-                var pic = p(itemId, hq);
+                var pic = p.Ask(itemId, hq);
                 if (pic != 0) return pic;
             }
             catch (Exception ex)
@@ -162,7 +168,7 @@ internal static unsafe class NativeInventoryMarks
         return 0;
     }
 
-    private static void Show(AtkImageNode* node, nint partsList)
+    private static void Show(AtkImageNode* node, nint partsList, bool rightAligned)
     {
         if (partsList == 0)
         {
@@ -172,7 +178,12 @@ internal static unsafe class NativeInventoryMarks
         node->PartsList = (AtkUldPartsList*)partsList;
         node->PartId = 0;
         var width = node->PartsList->Parts[0].Width;
-        if (node->AtkResNode.Width != width) node->AtkResNode.SetWidth(width);
+        if (node->AtkResNode.Width != width)
+        {
+            // In the right corner a wider picture grows to the left, so it stays inside the square.
+            if (rightAligned) node->AtkResNode.SetXFloat(node->AtkResNode.X + (node->AtkResNode.Width - width) * node->AtkResNode.ScaleX);
+            node->AtkResNode.SetWidth(width);
+        }
         if (!node->AtkResNode.IsVisible()) node->AtkResNode.ToggleVisibility(true);
     }
 
@@ -480,12 +491,21 @@ internal static unsafe class NativeInventoryMarks
     /// <summary>A mark picture as an image parts list, ready for <see cref="Provider"/> to return. Cached.</summary>
     public static nint Picture(Shape shape, Vector4 colour)
     {
-        var key = (shape, Pack(colour));
-        if (Pictures.TryGetValue(key, out var existing)) return existing.PartsList;
-
+        if (Pictures.TryGetValue((shape, "", Pack(colour)), out var existing)) return existing.PartsList;
         var width = shape == Shape.CrossLocked ? LockedWidth : TexSize;
-        var pixels = MarkArt.Render(shape, colour, width, TexSize);
-        var wrap = Services.TextureProvider.CreateFromRaw(RawImageSpecification.Rgba32(width, TexSize), pixels, $"AetherTweaks mark {shape}");
+        return Create((shape, "", Pack(colour)), MarkArt.Render(shape, colour, width, TexSize), width);
+    }
+
+    /// <summary>The same for a short number ("+54"). Wider than a mark: up to three characters leave room for one in the other corner.</summary>
+    public static nint Label(string text, Vector4 colour)
+    {
+        if (Pictures.TryGetValue((default, text, Pack(colour)), out var existing)) return existing.PartsList;
+        return Create((default, text, Pack(colour)), LabelArt.Render(text, colour, TexSize), LabelArt.WidthOf(text, TexSize));
+    }
+
+    private static nint Create((Shape, string, uint) key, byte[] pixels, int width)
+    {
+        var wrap = Services.TextureProvider.CreateFromRaw(RawImageSpecification.Rgba32(width, TexSize), pixels, "AetherTweaks inventory mark");
         var kernel = (Texture*)Services.TextureProvider.ConvertToKernelTexture(wrap, false);
 
         var space = IMemorySpace.GetUISpace();
@@ -512,7 +532,8 @@ internal static unsafe class NativeInventoryMarks
         return (nint)list;
     }
 
-    private static readonly Dictionary<(Shape, uint), (nint PartsList, nint Kernel)> Pictures = new();
+    /// <summary>By shape, or by text for labels, and colour.</summary>
+    private static readonly Dictionary<(Shape, string, uint), (nint PartsList, nint Kernel)> Pictures = new();
 
     private static void FreePictures()
     {

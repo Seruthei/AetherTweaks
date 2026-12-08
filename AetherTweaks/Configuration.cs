@@ -27,6 +27,7 @@ public class Configuration : IPluginConfiguration
     public SplitIntoSingles.Settings SplitIntoSingles { get; set; } = new();
     public MoveToBag.Settings MoveToBag { get; set; } = new();
     public RegisteredItems.Settings RegisteredItems { get; set; } = new();
+    public MateriaStrength.Settings MateriaStrength { get; set; } = new();
     public CompletionData Completion { get; set; } = new();
 
     /// <summary>The Checklists page (not a tweak; always available).</summary>

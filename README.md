@@ -19,7 +19,7 @@ Open it in game with `/aethertweaks` or `/atweaks` (or the cog next to it in `/x
 switched off; turn on the ones you want.
 
 > **Heads up:** this is a hobby project, not an official Dalamud repository plugin. Some tweaks automate
-> small game actions (retrying Compare Prices, splitting, combining and moving stacks, extracting materia,
+> small game actions (retrying Compare Prices, splitting, combining and moving stacks, extracting and melding materia,
 > equipping gear on jobs and retainers, market window command buttons). Dalamud's official repository wouldn't accept those, and like any
 > third-party tool they're used at your own risk.
 
@@ -31,10 +31,11 @@ switched off; turn on the ones you want.
 | Hide My Retainers' Listings | Market Board | Removes your own retainers from market board results and Compare Prices, so you never undercut yourself. |
 | Auto-Retry Compare Prices | Market Board | When Compare Prices is throttled or stuck on "Please wait...", backs out and compares again. |
 | Market Window Buttons | Market Board | Adds buttons to your retainer's Markets window that run any chat command (e.g. Auto-Marketbuddy's preview). |
-| BiS Checker | Items | Gear tooltips say whether an item is an upgrade for your gearsets or your retainers, and marks gear in your bags with a tick (not an upgrade) or X (upgrade). Right-click gear to equip it on a job or retainer (getting to a summoning bell uses vnavmesh, and Lifestream if it has to teleport). A retainer's finished venture is collected first, since it blocks gear changes. A panel beside the inventory equips every upgrade in your bags and armoury chest in one go. Retainers are kept per character. A padlock beside the X means nobody is high enough level for the item yet. |
+| BiS Checker | Items | Gear tooltips say whether an item is an upgrade for your gearsets or your retainers, and marks gear in your bags with a tick (not an upgrade) or X (upgrade). Right-click gear to equip it on a job or retainer (getting to a summoning bell uses vnavmesh, and Lifestream if it has to teleport). A retainer's finished venture is collected first, since it blocks gear changes. A panel beside the inventory equips every upgrade in your bags and armoury chest in one go. Retainers are kept per character. A padlock beside the X means nobody is high enough level for the item yet. Materia is checked too: it's marked if it belongs in an open slot of one of your jobs' gear without going over the stat cap, the tooltip says which piece on the job you're playing, and the right-click menu switches to a job and melds it. Combat jobs follow The Balance's stat priorities; crafters and gatherers follow [Teamcraft's melding guides](https://guides.ffxivteamcraft.com/guide/crafting-melding-guide). Overmelding is optional and off by default. |
 | Desynthesis XP Highlight | Items | Colours the Desynthesizable number red in tooltips when desynthesizing would give you experience. Works on its own; with Simple Tweaks' desynthesis tooltip it colours your skill number too. |
 | Auto Materia Extraction | Items | Extracts materia from 100%-spiritbond equipped gear once you're out of combat and duties. |
 | Registered Item Marks | Inventory | Green tick / red X on cards, minions, mounts, framer's kits and other registerables in your bags, and green/red names in shop lists. |
+| Materia Strength | Inventory | Shows what each materia gives (like +54) on its icon: green is the strongest for that stat, amber the strongest for the last overmeld slots, red the rest. Filters flag the kinds and levels you're looking for with a green tick or red X. |
 | Split Stack Into Singles | Inventory | Adds a button to "Remove how many from stack?" that splits the whole stack into stacks of 1. |
 | Combine Stacks | Inventory | Right-click menu entry that merges all partial stacks of an item in that inventory. |
 | Move to Bag Hotkeys | Inventory | Hover an item and press Ctrl+1 to Ctrl+4 (adjustable) to move it to that bag. |

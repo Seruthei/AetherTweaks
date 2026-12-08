@@ -3,7 +3,7 @@
     "Author":  "AetherTweaks contributors",
     "Name":  "AetherTweaks",
     "InternalName":  "AetherTweaks",
-    "AssemblyVersion":  "0.18.0.0",
+    "AssemblyVersion":  "0.19.0.0",
     "Punchline":  "A grab-bag of small UI and quality-of-life tweaks.",
     "Description":  "A collection of small, individually toggleable tweaks, plus a checklist planner and a duty/quest completion tracker. Open with /aethertweaks or /atweaks.",
     "ApplicableVersion":  "any",
@@ -19,8 +19,8 @@
     "DownloadLinkInstall":  "https://raw.githubusercontent.com/Seruthei/AetherTweaks/main/download/latest.zip",
     "DownloadLinkUpdate":  "https://raw.githubusercontent.com/Seruthei/AetherTweaks/main/download/latest.zip",
     "DownloadLinkTesting":  "https://raw.githubusercontent.com/Seruthei/AetherTweaks/main/download/latest.zip",
-    "Changelog":  "New\n- BiS Checker: the upgrade panel now also looks in your armoury chest, not just your inventory. There\u0027s a setting to turn that off.\n- Checklists: right-click a task or group to have it untick by itself at the daily or weekly reset.\n- Desynthesis XP Highlight now works without Simple Tweaks.\n- Search also finds settings. Type \"colour\" and every tweak with a colour setting shows up, with its settings opened.\n\nOther game languages\nEquipping gear on retainers, Split Stack Into Singles, the Character window tab and Auto-Retry Compare Prices now use the game\u0027s own words, so they no longer need the game in English. This is untested in German, French and Japanese, so please say if something doesn\u0027t work.\n\nFixes\n- Retainers and Free Company buff times are now kept per character. Before, an alt saw your main\u0027s.\n- A tweak that fails to switch on now tells you, and cleans up after itself.\n- Less work every frame from Free Company Buff Timer, Registered Item Marks and the Completion page.\n- The Checklists and Completion pages follow your UI scale.",
-    "LastUpdate":  1796701598,
+    "Changelog":  "New: Materia Strength\n- Shows what each materia gives (like +54) on its icon in your bags and retainer bags. Green is the strongest for that stat, red is weaker. Amber is weaker too, but worth keeping if you overmeld.\n- Filters: flag the materia you\u0027re looking for with a green tick or a red X. Choose the kinds, and levels if you want. Add as many filters as you like.\n- It\u0027s off until you turn it on, under Inventory. This one was requested on our Discord, so keep the ideas coming!\n\nBiS Checker now does materia\n- Materia that belongs in an open slot of one of your jobs\u0027 gear gets the X, if it fits under the piece\u0027s stat cap. On the job you\u0027re playing, the tooltip says which piece it goes in, starting with your head piece.\n- Right-click the materia, open BiS Checker and pick a job: it switches to that job and melds it.\n- Combat jobs follow The Balance\u0027s stat priorities. Crafters and gatherers follow Teamcraft\u0027s melding guides.\n- Overmelding is off by default, since a failed overmeld destroys the materia.\n- You can now set your own job order. The upgrade panel follows it too.\n\nRight-click melding is brand new, so try it with a cheap materia first and please say if it stops partway.",
+    "LastUpdate":  1796732459,
     "IconUrl":  "https://raw.githubusercontent.com/Seruthei/AetherTweaks/main/images/icon.png"
 }
 ]

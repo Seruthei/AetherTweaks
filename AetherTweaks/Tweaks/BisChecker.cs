@@ -26,6 +26,8 @@ namespace AetherTweaks.Tweaks;
 /// "BiS" (red) = an upgrade for at least one job; "Not BiS" (green) = no job wants it.
 /// Only when no job wants it are your retainers checked the same way; an upgrade for a retainer is
 /// shown in purple. A retainer's gear is learned when you open that retainer.
+///
+/// Materia gets the same check against your gearsets' open slots: see BisChecker.Materia.cs.
 /// </summary>
 public sealed unsafe partial class BisChecker : Tweak
 {
@@ -63,6 +65,18 @@ public sealed unsafe partial class BisChecker : Tweak
         /// <summary>Items the panel leaves alone (HQ ids are +1,000,000).</summary>
         public HashSet<uint> LeftOut { get; set; } = new();
 
+        /// <summary>Check materia too: marks, tooltips and the right-click list.</summary>
+        public bool CheckMateria { get; set; } = true;
+        /// <summary>Also fill overmeld slots, where a meld can fail and lose the materia.</summary>
+        public bool Overmeld { get; set; }
+        /// <summary>Only the highest grade an open slot takes counts as BiS.</summary>
+        public bool BestGradeOnly { get; set; } = true;
+        /// <summary>Which of Teamcraft's sets crafted crafting and gathering gear follows.</summary>
+        internal MeldRules.Tier TeamcraftSet => TeamcraftMid ? MeldRules.Tier.Mid : MeldRules.Tier.High;
+        public bool TeamcraftMid { get; set; }
+        /// <summary>ClassJob ids in the order you want them. Empty = the game's order.</summary>
+        public List<uint> JobOrder { get; set; } = new();
+
         /// <summary>Retainer gear learned while visiting retainers, by retainer id.</summary>
         public Dictionary<ulong, RetainerGear> Retainers { get; set; } = new();
     }
@@ -94,13 +108,17 @@ public sealed unsafe partial class BisChecker : Tweak
     // ItemDetail string array field holding the "Lv. 50" equip-level line. (13, the description, isn't
     // drawn on gear.) Allagan Tools appends its Owned / Locations lines to this same field.
     private const int EquipLevelField = 23;
+    // Materia has no equip-level line: its tooltip shows a description or effects section instead. The flags in
+    // number field 5 say which sections are drawn.
+    private const int DescriptionField = 13, EffectsField = 16, SectionFlags = 5;
+    private const int DescriptionShown = 2, EffectsShown = 256;
     private const int SlotCount = 13;         // equipment slots before the soul crystal
 
     public override string Key => "BisChecker";
     public override string Name => "BiS Checker";
     public override string Category => "Items";
     public override string Description =>
-        "In gear tooltips, shows whether the item is an upgrade (BiS) for any of your jobs' gearsets, and if not, for any of your retainers.";
+        "In gear tooltips, shows whether the item is an upgrade (BiS) for any of your jobs' gearsets, and if not, for any of your retainers. Also tells you which job and piece a materia belongs in, and can meld it.";
     public override bool HasSettings => true;
 
     private Settings S => Config.BisChecker;
@@ -123,7 +141,7 @@ public sealed unsafe partial class BisChecker : Tweak
         Services.AddonLifecycle.UnregisterListener(AddonEvent.PreRequestedUpdate, TooltipAddon, OnTooltipUpdate);
         Services.Framework.Update -= OnFrameworkUpdate;
         NativeInventoryMarks.SetProvider(NativeInventoryMarks.Corner.TopLeft, Key, null);
-        markCache.Clear();
+        ForgetMelds();
         Services.ContextMenu.OnMenuOpened -= OnMenuOpened;
         Services.PluginInterface.UiBuilder.Draw -= DrawPicker;
         EndEquip();
@@ -320,9 +338,6 @@ public sealed unsafe partial class BisChecker : Tweak
             .ToList();
     }
 
-    private static int JobSortKey(uint classJob) =>
-        Services.Data.GetExcelSheet<ClassJob>().TryGetRow(classJob, out var row) ? row.UIPriority : 999;
-
     private List<(Verdict V, bool Known)> CheckRetainers(ItemInfo item)
     {
         var list = new List<(Verdict, bool)>();
@@ -364,12 +379,21 @@ public sealed unsafe partial class BisChecker : Tweak
             var arrays = (StringArrayData**)update.StringArrayData;
             var data = arrays == null ? null : arrays[(int)StringArrayType.ItemDetail];
 
-            if (info is not { } item) return;
-            var block = BuildBlock(item);
-            if (block == null) return;
-            if (data == null || data->AtkArrayData.Size <= EquipLevelField) return;
+            var materia = info == null ? MateriaOf(raw) : null;
+            var block = info is { } item ? BuildBlock(item) : materia is { } gem ? BuildMateriaBlock(gem) : null;
+            if (block == null || data == null) return;
 
-            var existingPtr = data->StringArray[EquipLevelField];
+            var field = EquipLevelField;
+            if (materia != null)
+            {
+                var numbers = (NumberArrayData**)update.NumberArrayData;
+                var sections = numbers == null ? null : numbers[(int)NumberArrayType.ItemDetail];
+                var shown = sections == null || sections->AtkArrayData.Size <= SectionFlags ? 0 : sections->IntArray[SectionFlags];
+                field = (shown & DescriptionShown) != 0 ? DescriptionField : (shown & EffectsShown) != 0 ? EffectsField : EquipLevelField;
+            }
+            if (data->AtkArrayData.Size <= field) return;
+
+            var existingPtr = data->StringArray[field];
             var existing = existingPtr.HasValue ? existingPtr.AsReadOnlySeStringSpan().Data.ToArray() : Array.Empty<byte>();
             var marker = block.Encode();
             if (existing.AsSpan().IndexOf(marker) >= 0) return; // already added
@@ -378,7 +402,13 @@ public sealed unsafe partial class BisChecker : Tweak
             var parsed = SeString.Parse(existing);
             var firstBreak = parsed.Payloads.FindIndex(p => p is NewLinePayload);
             var combined = new SeString();
-            if (firstBreak < 0)
+            if (materia != null)
+            {
+                // A description can run over several lines, so go above it rather than into it.
+                combined.Append(block);
+                if (parsed.Payloads.Count > 0) combined.Append(new NewLinePayload()).Append(parsed);
+            }
+            else if (firstBreak < 0)
             {
                 combined.Append(parsed).Append(new NewLinePayload()).Append(block);
             }
@@ -392,7 +422,7 @@ public sealed unsafe partial class BisChecker : Tweak
             var buf = new byte[bytes.Length + 1];
             bytes.CopyTo(buf, 0);
             fixed (byte* p = buf)
-                data->SetValue(EquipLevelField, p, false, true, false);
+                data->SetValue(field, p, false, true, false);
         }
         catch (Exception ex)
         {
@@ -492,6 +522,8 @@ public sealed unsafe partial class BisChecker : Tweak
             var first = wants.FirstOrDefault(w => w.CanWear) ?? wants.FirstOrDefault();
             m = first == null ? (Mark.NotBis, false) : (first.Retainer == 0 ? Mark.Mine : Mark.Retainer, !first.CanWear);
         }
+        else if (MateriaOf(rawId) is { } gem)
+            m = (CheckMateria(gem).Any(v => v.Wants.Count > 0) ? Mark.Mine : Mark.NotBis, false);
         markCache[rawId] = m;
         return m;
     }
@@ -602,9 +634,25 @@ public sealed unsafe partial class BisChecker : Tweak
         f.Toggle("Ignore shields for mages", S.IgnoreMageShields, v => S.IgnoreMageShields = v,
                  "Thaumaturge, Conjurer, Black Mage and White Mage. A shield is never an upgrade for anyone holding a two-handed weapon, whatever this is set to.");
 
-        f.Toggle("Mark gear icons in your bags and retainer bags", S.MarkInventory, v => S.MarkInventory = v);
+        f.Button("Job order", orderingJobs ? "Done" : "Change", () => orderingJobs = !orderingJobs,
+                 "The order jobs are listed in, for gear and materia. The upgrade panel gives each item to the first job on it that wants it.");
+        if (orderingJobs) f.Custom("job order priority", DrawJobOrder);
+
+        f.Toggle("Check materia", S.CheckMateria, v => { S.CheckMateria = v; ForgetMelds(); },
+                 "Marks materia that belongs in an open slot of one of your gearsets' pieces, if it fits without going over the piece's stat cap. On the job you're playing, the tooltip says which piece. Pieces are filled in this order: head, body, hands, legs, feet, ears, neck, wrists, rings, main hand, off hand.");
+        if (S.CheckMateria)
+        {
+            f.Toggle("Only the highest grade", S.BestGradeOnly, v => { S.BestGradeOnly = v; ForgetMelds(); },
+                     "Materia only counts if it's the strongest grade the open slot takes. Teamcraft's crafting and gathering sets always name exact grades.", sub: true);
+            f.Toggle("Use overmeld slots", S.Overmeld, v => { S.Overmeld = v; ForgetMelds(); },
+                     "Those melds can fail, and the materia is then lost. Each click on the right-click list tries once.", sub: true);
+            f.Choice("Crafter and gatherer melds", S.TeamcraftMid ? 1 : 0, v => { S.TeamcraftMid = v == 1; ForgetMelds(); }, new[] { "High", "Mid" },
+                     "Which of Teamcraft's sets to follow on crafted item level 750 gear. Scrip gear follows its budget set.", sub: true);
+        }
+
+        f.Toggle("Mark icons in your bags and retainer bags", S.MarkInventory, v => S.MarkInventory = v);
         if (S.MarkInventory)
-            f.Toggle("Also tick gear nobody needs", S.MarkNotBis, v => S.MarkNotBis = v,
+            f.Toggle("Also tick items nobody needs", S.MarkNotBis, v => S.MarkNotBis = v,
                      "Otherwise only upgrades get an X. A small padlock beside the X means nobody who wants the item is high enough level yet.", sub: true);
 
         f.Toggle("Show an upgrade panel beside the inventory", S.ShowUpgradePanel, v => S.ShowUpgradePanel = v,
@@ -615,13 +663,13 @@ public sealed unsafe partial class BisChecker : Tweak
         if (S.ShowUpgradePanel && S.LeftOut.Count > 0)
             f.Button($"{S.LeftOut.Count} item{(S.LeftOut.Count == 1 ? "" : "s")} left out of the panel", "Stop leaving out", () => { S.LeftOut.Clear(); f.MarkChanged(); }, sub: true);
 
-        f.Toggle("Right-click menu: equip gear on a job or retainer", S.EquipMenu, v => S.EquipMenu = v,
-                 "For retainers it walks to a summoning bell (vnavmesh), teleporting to Limsa Lominsa if there's none nearby (Lifestream), and collects a finished venture first, since that blocks gear changes.");
+        f.Toggle("Right-click menu: equip gear or meld materia", S.EquipMenu, v => S.EquipMenu = v,
+                 "Pick a job and it switches to it, then equips the gear or melds the materia. For retainers it walks to a summoning bell (vnavmesh), teleporting to Limsa Lominsa if there's none nearby (Lifestream), and collects a finished venture first, since that blocks gear changes.");
         if (S.EquipMenu)
         {
             f.Toggle("Put a job's replaced item in your inventory", S.ReplacedToBags, v => S.ReplacedToBags = v, "Off puts it in the armoury chest.", sub: true);
             f.Toggle("Put a retainer's replaced item in your inventory", S.RetainerReplacedToBags, v => S.RetainerReplacedToBags = v, "Off puts it in the armoury chest.", sub: true);
-            f.Toggle("Save the job's gearset after equipping", S.SaveGearset, v => S.SaveGearset = v,
+            f.Toggle("Save the job's gearset afterwards", S.SaveGearset, v => S.SaveGearset = v,
                      "Without saving, the gearset keeps the old item, so the new one still shows as an upgrade.", sub: true);
         }
 
@@ -636,6 +684,6 @@ public sealed unsafe partial class BisChecker : Tweak
             foreach (var r in retainers)
                 f.Note($"{r.Name}  {Abbr(r.ClassJob)} {r.Level}  {(r.GearKnown ? "gear known" : "open this retainer once to learn its gear")}");
 
-        f.Note("Compares against each job's saved gearsets: higher item level wins; at equal item level, the job's stat priority from The Balance decides. Materia is ignored.");
+        f.Note("Compares against each job's saved gearsets: higher item level wins; at equal item level, the job's stat priority from The Balance decides. Melds don't count towards that. Materia follows the same priorities, and Teamcraft's melding guides for crafters and gatherers.");
     }
 }

@@ -109,6 +109,7 @@ public sealed partial class BisChecker
         if (walking) NavStop();
         if (teleporting) { try { Services.PluginInterface.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction(); } catch { /* not installed */ } }
         if (quietedAutoRetainer) SetAutoRetainerSuppressed(false);
+        if (openedMeldWindow) CloseMeldWindow();
         walking = teleporting = quietedAutoRetainer = false;
     }
 
@@ -129,19 +130,22 @@ public sealed partial class BisChecker
 
     // ------------------------------------------------------------------ on one of your jobs
 
-    private IEnumerable<Step> EquipOnJob(PickRow row, PickedItem item, string name)
+    private IEnumerable<Step> SwitchToJob(PickRow row, string abbr)
     {
         if (Services.Condition[ConditionFlag.OccupiedSummoningBell]) throw new EquipStop("leave the summoning bell first, you can't change jobs there");
 
+        if (CurrentGearset() == row.Gearset && PlayerJob() == row.Job) yield break;
+        equipStatus = $"Switching to {abbr}";
+        if (!SwitchGearset(row.Gearset, row.Job)) throw new EquipStop($"the game wouldn't switch to your {abbr} gearset right now");
+        // Let the whole set arrive before touching anything.
+        yield return new Step(() => CurrentGearset() == row.Gearset && PlayerJob() == row.Job, 8000, 1200);
+        if (!stepOk) throw new EquipStop($"the switch to {abbr} didn't go through");
+    }
+
+    private IEnumerable<Step> EquipOnJob(PickRow row, PickedItem item, string name)
+    {
         var abbr = Abbr(row.Job);
-        if (CurrentGearset() != row.Gearset || PlayerJob() != row.Job)
-        {
-            equipStatus = $"Switching to {abbr}";
-            if (!SwitchGearset(row.Gearset, row.Job)) throw new EquipStop($"the game wouldn't switch to your {abbr} gearset right now");
-            // Let the whole set arrive before touching anything.
-            yield return new Step(() => CurrentGearset() == row.Gearset && PlayerJob() == row.Job, 8000, 1200);
-            if (!stepOk) throw new EquipStop($"the switch to {abbr} didn't go through");
-        }
+        foreach (var s in SwitchToJob(row, abbr)) yield return s;
 
         equipStatus = $"Equipping {name} on {abbr}";
         foreach (var s in PutOn(InventoryType.EquippedItems, item, name, abbr, abbr)) yield return s;

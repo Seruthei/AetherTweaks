@@ -15,9 +15,9 @@ using AetherTweaks.UI;
 namespace AetherTweaks.Tweaks;
 
 /// <summary>
-/// The "BiS Checker" entry on a gear item's right-click menu. Hovering it opens a list of every job and
-/// retainer that can wear the item, in the tooltip's colours; clicking one equips the item there
-/// (see BisChecker.Equip.cs). Clicking the entry itself pins the list open, e.g. for controllers.
+/// The "BiS Checker" entry on the right-click menu of gear and materia. Hovering it opens a list of every job and
+/// retainer that can use the item, in the tooltip's colours; clicking one equips the gear there (see
+/// BisChecker.Equip.cs) or melds the materia (see BisChecker.Materia.cs). Clicking the entry itself pins the list open, e.g. for controllers.
 /// </summary>
 public sealed partial class BisChecker
 {
@@ -26,7 +26,8 @@ public sealed partial class BisChecker
     /// <summary>One line of the list. Blocked = why it can't be clicked, or null.</summary>
     private sealed record PickRow(bool IsRetainer, int Gearset, ulong RetainerId, uint Job, string Label, int Colour, string? Blocked);
 
-    private sealed record Picker(PickedItem Item, string Name, List<PickRow> Rows);
+    /// <summary>Title is the line above the list, Start what clicking a line does.</summary>
+    private sealed record Picker(string Title, List<PickRow> Rows, Action<PickRow> Start, bool Gear);
 
     private Picker? picker;
     private bool pickerShown;
@@ -47,15 +48,21 @@ public sealed partial class BisChecker
             if (inv.TargetItem is not { } target || target.IsEmpty) return;
 
             var raw = target.BaseItemId + (target.IsHq ? 1_000_000u : 0u);
-            if (GetInfo(raw) is not { } info) return;
-
             var spot = new Spot((InventoryType)(int)target.ContainerType, (int)target.InventorySlot);
-            var rows = BuildRows(info, spot.Type);
-            if (rows.Count == 0) return;
-
-            var name = Services.Data.GetExcelSheet<Item>().GetRow(info.Id).Name.ExtractText();
-            var picked = new PickedItem(raw, info, spot, Fingerprint(spot));
-            var built = new Picker(picked, name, rows);
+            Picker built;
+            if (GetInfo(raw) is { } info)
+            {
+                var name = Services.Data.GetExcelSheet<Item>().GetRow(info.Id).Name.ExtractText();
+                var picked = new PickedItem(raw, info, spot, Fingerprint(spot));
+                built = new Picker($"Equip {name} on", BuildRows(info, spot.Type), row => StartEquip(row, picked, name), true);
+            }
+            else if (MateriaOf(raw) is { } gem)
+            {
+                var name = NameOf(gem.Item);
+                built = new Picker($"Meld {name} for", BuildMateriaRows(gem, spot.Type), row => StartMeld(row, gem, name), false);
+            }
+            else return;
+            if (built.Rows.Count == 0) return;
             picker = built;
 
             args.AddMenuItem(new MenuItem
@@ -183,7 +190,7 @@ public sealed partial class BisChecker
             | ImGuiWindowFlags.NoNav | ImGuiWindowFlags.NoCollapse;
         if (ImGui.Begin("##AetherBisPicker", flags))
         {
-            ImGui.TextColored(Theme.TextMuted, $"Equip {p.Name} on");
+            ImGui.TextColored(Theme.TextMuted, p.Title);
             var retainers = false;
             for (var i = 0; i < p.Rows.Count; i++)
             {
@@ -197,10 +204,10 @@ public sealed partial class BisChecker
                 if (DrawPickRow(i, row)) clicked = row;
             }
 
-            ImGui.Separator();
             // Only the switches that matter for the rows above.
+            if (p.Gear) ImGui.Separator();
             var toBags = S.ReplacedToBags;
-            if (p.Rows.Any(x => !x.IsRetainer) && Widgets.ToggleRow($"Job's old item: {(toBags ? "inventory" : "armoury chest")}", ref toBags))
+            if (p.Gear && p.Rows.Any(x => !x.IsRetainer) && Widgets.ToggleRow($"Job's old item: {(toBags ? "inventory" : "armoury chest")}", ref toBags))
             {
                 S.ReplacedToBags = toBags;
                 Config.Save();
@@ -221,7 +228,7 @@ public sealed partial class BisChecker
         {
             CloseGameMenu();
             ClosePicker();
-            StartEquip(clicked, p.Item, p.Name);
+            p.Start(clicked);
         }
         else if (pickerPinned && (ImGui.IsMouseClicked(ImGuiMouseButton.Left) || ImGui.IsMouseClicked(ImGuiMouseButton.Right))
                  && !Inside(mouse, pickerPos, pickerSize))
