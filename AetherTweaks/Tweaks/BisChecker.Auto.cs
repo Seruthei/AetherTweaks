@@ -1,0 +1,389 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
+using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Interface;
+using Dalamud.Interface.Utility;
+using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.UI.Misc;
+using FFXIVClientStructs.FFXIV.Component.GUI;
+using Lumina.Excel.Sheets;
+using AetherTweaks.UI;
+
+namespace AetherTweaks.Tweaks;
+
+/// <summary>
+/// The panel beside the inventory: lists the upgrades in your bags with who gets each one, and equips them
+/// all on one click. An item goes to the first of your jobs it's an upgrade for, or else the first retainer,
+/// and only to someone who is high enough level.
+/// </summary>
+public sealed partial class BisChecker
+{
+    private sealed record Upgrade(PickedItem Item, string Name, Verdict To);
+
+    /// <summary>Later = upgrades nobody is high enough level for yet.</summary>
+    private sealed record UpgradePlan(List<Upgrade> Ready, List<Upgrade> LeftOut, int Later);
+
+    /// <summary>What a run has given up on: whole jobs / retainers, or one item on one of them.</summary>
+    private sealed class GivenUp
+    {
+        public readonly HashSet<string> Who = new();
+        public readonly HashSet<(string Who, uint Raw)> Items = new();
+        public bool AllRetainers;
+    }
+
+    private static string KeyOf(Verdict v) => v.Retainer != 0 ? $"R{v.Retainer}" : $"J{v.Gearset}";
+
+    // ------------------------------------------------------------------ who gets what
+
+    private UpgradePlan FindUpgrades(GivenUp? skip = null)
+    {
+        var ready = new List<Upgrade>();
+        var leftOut = new List<Upgrade>();
+        var later = 0;
+
+        var gear = new List<(Spot Spot, uint Raw, ItemInfo Info)>();
+        foreach (var bag in Bags)
+            for (var i = 0; i < SizeOf(bag); i++)
+            {
+                var spot = new Spot(bag, i);
+                var raw = RawAt(spot);
+                if (raw != 0 && GetInfo(raw) is { } info) gear.Add((spot, raw, info));
+            }
+
+        // Best first, so a job gets the best piece and the next best goes to someone else.
+        foreach (var (spot, raw, info) in gear.OrderByDescending(g => g.Info.ItemLevel))
+        {
+            var wants = WhoWants(info);
+            if (wants.Count == 0) continue;
+            var able = wants.Where(w => w.CanWear).ToList();
+            if (able.Count == 0) { later++; continue; }
+
+            // While one of your jobs can use it, it's never handed to a retainer.
+            if (able.Any(w => w.Retainer == 0)) able.RemoveAll(w => w.Retainer != 0);
+            else if (InAnyGearset(raw)) continue;
+
+            var to = able.FirstOrDefault(w => !GaveUp(skip, w, raw) && !Clashes(w, info, raw) && !Outdone(ready, w, info));
+            if (to == null) continue;
+            var name = Services.Data.GetExcelSheet<Item>().TryGetRow(info.Id, out var row) ? row.Name.ExtractText() : $"Item {info.Id}";
+            (S.LeftOut.Contains(raw) ? leftOut : ready).Add(new Upgrade(new PickedItem(raw, info, spot, Fingerprint(spot)), name, to));
+        }
+        return new UpgradePlan(InOrder(ready), InOrder(leftOut), later);
+    }
+
+    /// <summary>Jobs in the game's order, then retainers by name; best item first for each.</summary>
+    private static List<Upgrade> InOrder(List<Upgrade> list) => list
+        .OrderBy(x => x.To.Retainer == 0 ? 0 : 1)
+        .ThenBy(x => x.To.Retainer == 0 ? JobSortKey(x.To.Job) : 0)
+        .ThenBy(x => x.To.Label)
+        .ThenByDescending(x => x.Item.Info.ItemLevel)
+        .ThenByDescending(x => BisStatPriorities.ByJob.TryGetValue(Abbr(x.To.Job), out var w) ? Score(x.Item.Info, w) : 0)
+        .ToList();
+
+    private static bool GaveUp(GivenUp? skip, Verdict who, uint raw) => skip != null
+        && ((skip.AllRetainers && who.Retainer != 0) || skip.Who.Contains(KeyOf(who)) || skip.Items.Contains((KeyOf(who), raw)));
+
+    /// <summary>Something at least as good is already on its way to that slot (rings have two).</summary>
+    private static bool Outdone(List<Upgrade> ready, Verdict who, ItemInfo item) =>
+        ready.Count(x => KeyOf(x.To) == KeyOf(who) && x.Item.Info.Slot == item.Slot && !Beats(item, x.Item.Info, Abbr(who.Job))) >= (item.Slot == 11 ? 2 : 1);
+
+    /// <summary>It would cover a slot that's in use, e.g. a two-handed weapon for someone with a shield. Left to you.</summary>
+    private bool Clashes(Verdict who, ItemInfo item, uint raw)
+    {
+        var worn = who.Retainer == 0 ? GearsetItems(who.Gearset) : S.Retainers.TryGetValue(who.Retainer, out var r) ? r.Items : Array.Empty<uint>();
+        return SlotClash(i => i < worn.Length ? worn[i] : 0, item.Slot, raw);
+    }
+
+    private static unsafe uint[] GearsetItems(int id)
+    {
+        var items = new uint[SlotCount];
+        var m = RaptureGearsetModule.Instance();
+        if (m == null || !m->IsValidGearset(id)) return items;
+        var entry = m->GetGearset(id);
+        if (entry == null) return items;
+        for (var i = 0; i < SlotCount; i++) items[i] = entry->Items[i].ItemId;
+        return items;
+    }
+
+    /// <summary>HQ and normal count as the same here, to be on the safe side.</summary>
+    private static bool InAnyGearset(uint raw) => Enumerable.Range(0, 100).Any(id => GearsetItems(id).Any(x => x % 1_000_000 == raw % 1_000_000));
+
+    // ------------------------------------------------------------------ the run
+
+    private void StartEquipAll()
+    {
+        if (Equipping) return;
+        ClosePicker();
+        step = null;
+        equipStatus = "Equipping upgrades";
+        equipRun = EquipAll().GetEnumerator();
+    }
+
+    /// <summary>Runs steps; if they stop with a problem, reports it here instead of ending the whole run.</summary>
+    private static IEnumerable<Step> Try(IEnumerable<Step> steps, Action<string> problem)
+    {
+        using var run = steps.GetEnumerator();
+        while (true)
+        {
+            try
+            {
+                if (!run.MoveNext()) yield break;
+            }
+            catch (EquipStop stop)
+            {
+                problem(stop.Message);
+                yield break;
+            }
+            yield return run.Current;
+        }
+    }
+
+    private IEnumerable<Step> EquipAll()
+    {
+        var skip = new GivenUp();
+        var visits = new Dictionary<string, int>();
+        var done = 0;
+        int home = CurrentGearset(), onSet = -1;
+        var homeJob = PlayerJob();
+        bool homeTried = false, openedBell = false;
+        string? problem = null;
+        void Failed(string why) => problem = why;
+        bool Away() => home >= 0 && !homeTried && (CurrentGearset() != home || PlayerJob() != homeJob);
+        static void Say(string text) => Services.Chat.PrintError($"[AetherTweaks] {text}.");
+
+        // Looked up again after every change: what one takes off may be an upgrade for the next.
+        for (var round = 0; round < 400; round++)
+        {
+            problem = null;
+            if (CurrentGearset() != onSet) onSet = -1;
+            var open = WhereAtBell() == At.Gear ? ActiveRetainer() : 0;
+            var ready = FindUpgrades(skip).Ready;
+            // Finish whoever is at hand before moving on.
+            var next = ready.FirstOrDefault(x => x.To.Retainer != 0 ? x.To.Retainer == open : open == 0 && x.To.Gearset == onSet) ?? ready.FirstOrDefault();
+            if (next == null) break;
+            var (item, name, to) = next;
+            var key = KeyOf(to);
+
+            if (to.Retainer == 0)
+            {
+                if (Services.Condition[ConditionFlag.OccupiedSummoningBell])
+                {
+                    foreach (var s in Try(LeaveBell(), Failed)) yield return s;
+                    if (problem != null) { Say($"Stopped: {problem}"); break; }
+                    openedBell = false;
+                    continue;
+                }
+                if (onSet != to.Gearset)
+                {
+                    // Also when it's already the current one, so saving can't keep something else you had on.
+                    if (Visits(key) > 3) { skip.Who.Add(key); continue; }
+                    homeTried = false;
+                    foreach (var s in Try(WearGearset(to.Gearset, to.Job), Failed)) yield return s;
+                    if (problem != null) { Say($"Skipped {to.Label}: {problem}"); skip.Who.Add(key); continue; }
+                    onSet = to.Gearset;
+                    continue;
+                }
+
+                equipStatus = $"Equipping {name} on {to.Label}";
+                foreach (var s in Try(PutOn(InventoryType.EquippedItems, item, name, to.Label, to.Label), Failed)) yield return s;
+                if (problem != null) { Say($"Skipped {name}: {problem}"); skip.Items.Add((key, item.Raw)); continue; }
+                done++;
+
+                if (CurrentGearset() != to.Gearset || PlayerJob() != to.Job || !SaveGearsetNow(to.Gearset)) problem = "unsaved";
+                else
+                {
+                    yield return new Step(() => GearsetItems(to.Gearset).Any(x => x % 1_000_000 == item.Info.Id), 3000, 200);
+                    if (!stepOk) problem = "unsaved";
+                }
+                if (problem != null)
+                {
+                    Say($"Couldn't save your {to.Label} gearset, so nothing more was equipped on it. Save it yourself to keep {name} in it");
+                    skip.Who.Add(key);
+                }
+                continue;
+            }
+
+            if (Away() && !Services.Condition[ConditionFlag.OccupiedSummoningBell])
+            {
+                // Back to the job you started on; you can't change it at the bell.
+                homeTried = true;
+                onSet = -1;
+                foreach (var s in Try(WearGearset(home, homeJob), Failed)) yield return s;
+                if (problem != null) Say($"Couldn't switch back to {Abbr(homeJob)}: {problem}");
+                continue;
+            }
+            if (!Services.Condition[ConditionFlag.OccupiedSummoningBell])
+            {
+                if (Visits("bell") > 3) { skip.AllRetainers = true; continue; }
+                if (!quietedAutoRetainer && !AutoRetainerSuppressed()) quietedAutoRetainer = SetAutoRetainerSuppressed(true);
+                foreach (var s in Try(GoToBell(), Failed)) yield return s;
+                if (problem != null) { Say($"Skipped your retainers: {problem}"); skip.AllRetainers = true; continue; }
+                openedBell = true;
+                yield return new Step(() => Services.Condition[ConditionFlag.OccupiedSummoningBell], 3000, 200);
+                continue;
+            }
+            if (open != to.Retainer)
+            {
+                if (Visits(key) > 3) { skip.Who.Add(key); continue; }
+                foreach (var s in Try(OpenRetainerGear(to.Retainer, to.Job, to.Label), Failed)) yield return s;
+                if (problem != null) { Say($"Skipped {to.Label}: {problem}"); skip.Who.Add(key); continue; }
+                LearnRetainers(); // what it really wears now, before deciding anything
+                continue;
+            }
+
+            equipStatus = $"Equipping {name} on {to.Label}";
+            foreach (var s in Try(PutOn(InventoryType.RetainerEquippedItems, item, name, Abbr(to.Job), to.Label), Failed)) yield return s;
+            LearnRetainers();
+            if (problem == null) { done++; continue; }
+            Say($"Skipped {name}: {problem}");
+            if (VentureMinutesLeft() == null) { skip.Items.Add((key, item.Raw)); continue; }
+            // The venture is what stopped it, so don't bother the others that are out on one either.
+            skip.Who.Add(key);
+            foreach (var id in RetainersOnVentures()) skip.Who.Add($"R{id}");
+        }
+
+        problem = null;
+        if (Away() && !Services.Condition[ConditionFlag.OccupiedSummoningBell])
+        {
+            foreach (var s in Try(WearGearset(home, homeJob), Failed)) yield return s;
+            if (problem != null) Say($"Couldn't switch back to {Abbr(homeJob)}: {problem}");
+        }
+        else if (openedBell)
+        {
+            foreach (var s in Try(LeaveBell(), Failed)) yield return s;
+            if (problem != null) Say($"Finished, but {problem}");
+        }
+        Services.Chat.Print($"[AetherTweaks] BiS Checker: equipped {done} upgrade{(done == 1 ? "" : "s")}.");
+
+        int Visits(string who) => visits[who] = visits.GetValueOrDefault(who) + 1;
+    }
+
+    private IEnumerable<Step> WearGearset(int id, uint job)
+    {
+        var abbr = Abbr(job);
+        equipStatus = $"Switching to {abbr}";
+        var already = CurrentGearset() == id && PlayerJob() == job;
+        if (id < 0 || (!SwitchGearset(id, job) && !already)) throw new EquipStop($"the game wouldn't switch to your {abbr} gearset right now");
+        // Let the whole set arrive before touching anything.
+        yield return new Step(() => CurrentGearset() == id && PlayerJob() == job, 8000, 1200);
+        if (!stepOk) throw new EquipStop($"the switch to {abbr} didn't go through");
+    }
+
+    private static unsafe List<ulong> RetainersOnVentures()
+    {
+        var list = new List<ulong>();
+        var rm = RetainerManager.Instance();
+        if (rm == null) return list;
+        var now = FFXIVClientStructs.FFXIV.Client.System.Framework.Framework.GetServerTime();
+        for (var i = 0u; i < rm->GetRetainerCount(); i++)
+        {
+            var r = rm->GetRetainerBySortedIndex(i);
+            if (r != null && r->RetainerId != 0 && r->VentureId != 0 && r->VentureComplete > now) list.Add(r->RetainerId);
+        }
+        return list;
+    }
+
+    // ------------------------------------------------------------------ the panel
+
+    private const int PanelRows = 12;
+
+    private UpgradePlan? panelPlan;
+    private DateTime nextPanelScan;
+    private Vector2 panelSize;
+
+    private void DrawUpgradePanel()
+    {
+        if (!S.ShowUpgradePanel || InventoryRect() is not { } inv) { panelPlan = null; return; }
+        if (panelPlan == null || DateTime.UtcNow >= nextPanelScan)
+        {
+            nextPanelScan = DateTime.UtcNow.AddSeconds(1);
+            try { panelPlan = FindUpgrades(); }
+            catch (Exception ex)
+            {
+                Services.Log.Error(ex, "[BisChecker] Looking for upgrades failed");
+                panelPlan = new UpgradePlan(new(), new(), 0);
+                nextPanelScan = DateTime.UtcNow.AddSeconds(30);
+            }
+        }
+        var plan = panelPlan;
+        if (plan.Ready.Count == 0) return;
+
+        // Right of the inventory, or left of it when there's no room.
+        var view = ImGuiHelpers.MainViewport;
+        var gap = Theme.Px(6);
+        var pos = new Vector2(inv.Pos.X + inv.Size.X + gap, inv.Pos.Y);
+        if (pos.X + panelSize.X > view.Pos.X + view.Size.X) pos.X = Math.Max(view.Pos.X, inv.Pos.X - panelSize.X - gap);
+        pos.Y = Math.Max(view.Pos.Y, Math.Min(pos.Y, view.Pos.Y + view.Size.Y - panelSize.Y));
+
+        Theme.Push(Theme.Px(14, 12));
+        ImGui.SetNextWindowPos(pos, ImGuiCond.Always);
+        const ImGuiWindowFlags flags = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.AlwaysAutoResize
+            | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoNav | ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoScrollbar;
+        var start = false;
+        if (ImGui.Begin("##AetherBisUpgrades", flags))
+        {
+            Widgets.Heading("BiS Checker", TextSize.Section);
+            ImGui.SameLine();
+            Widgets.Pill($"{plan.Ready.Count} UPGRADE{(plan.Ready.Count == 1 ? "" : "S")}", Theme.Accent);
+
+            var shown = 0;
+            foreach (var x in plan.Ready.Take(PanelRows)) DrawUpgradeRow(shown++, x, false);
+            foreach (var x in plan.LeftOut.Take(PanelRows - shown)) DrawUpgradeRow(shown++, x, true);
+            var more = plan.Ready.Count + plan.LeftOut.Count - shown;
+            if (more > 0) Widgets.Colored($"and {more} more", Theme.TextFaint);
+            if (plan.Later > 0) Widgets.Colored($"{plan.Later} more when someone is high enough level", Theme.TextFaint);
+
+            var c = Services.Condition;
+            var busy = c[ConditionFlag.InCombat] ? "You're in combat."
+                : c[ConditionFlag.BoundByDuty] || c[ConditionFlag.BoundByDuty56] || c[ConditionFlag.BoundByDuty95] ? "You're in a duty." : null;
+            start = Widgets.Button($"Equip {plan.Ready.Count} upgrade{(plan.Ready.Count == 1 ? "" : "s")}##equipall", ButtonKind.Primary, enabled: busy == null);
+            Widgets.Tip(busy ?? "Your jobs first: switches to each one, equips its items and saves its gearset. Then your retainers: goes to a summoning bell "
+                + "(teleporting to Limsa Lominsa if there's none nearby) and collects finished ventures on the way.\n\n"
+                + "Gear that has been worn may no longer be sellable, so leave out anything you mean to sell.");
+        }
+        panelSize = ImGui.GetWindowSize();
+        ImGui.End();
+        Theme.Pop();
+
+        if (start) StartEquipAll();
+    }
+
+    private void DrawUpgradeRow(int index, Upgrade x, bool leftOut)
+    {
+        float icon = Widgets.IconSize, nameW = Theme.Px(200), whoW = Theme.Px(110);
+        ImGui.PushID(index);
+        var pos = ImGui.GetCursorScreenPos();
+        var toggle = Widgets.IconButton("##leave", leftOut ? FontAwesomeIcon.Undo : FontAwesomeIcon.Times,
+            leftOut ? "Include it again" : "Leave this item out, now and in future");
+        ImGui.SameLine(0, 0);
+        ImGui.Dummy(new Vector2(nameW + whoW + Theme.Px(14), icon));
+        var tip = x.Name + (x.Item.Info.Hq ? " (HQ)" : "") + $", item level {x.Item.Info.ItemLevel}" + (leftOut ? "\nLeft out" : $"\nGoes to {x.To.Label}");
+        Widgets.Tip(tip);
+
+        var dl = ImGui.GetWindowDrawList();
+        var y = pos.Y + (icon - ImGui.GetTextLineHeight()) * 0.5f;
+        var who = UiColour((uint)Math.Clamp(x.To.Retainer == 0 ? S.BisColor : S.RetainerBisColor > 0 ? S.RetainerBisColor : purple, 1, 1000));
+        dl.AddText(new Vector2(pos.X + icon + Theme.Px(6), y), Theme.U32(leftOut ? Theme.TextFaint : Theme.Text), Widgets.Fit(x.Name, nameW - Theme.Px(6)));
+        dl.AddText(new Vector2(pos.X + icon + nameW + Theme.Px(12), y), Theme.U32(leftOut ? Theme.TextFaint : who), leftOut ? "left out" : Widgets.Fit(x.To.Label, whoW));
+        ImGui.PopID();
+
+        if (!toggle) return;
+        if (!S.LeftOut.Remove(x.Item.Raw)) S.LeftOut.Add(x.Item.Raw);
+        Config.Save();
+        nextPanelScan = DateTime.MinValue;
+    }
+
+    /// <summary>Where the open inventory window is on screen, whichever of the three layouts you use.</summary>
+    private static unsafe (Vector2 Pos, Vector2 Size)? InventoryRect()
+    {
+        foreach (var name in new[] { "InventoryExpansion", "InventoryLarge", "Inventory" })
+        {
+            var a = NativeInventoryMarks.GetVisible(name);
+            if (a == null) continue;
+            return (ImGuiHelpers.MainViewport.Pos + new Vector2(a->X, a->Y), new Vector2(a->GetScaledWidth(true), a->GetScaledHeight(true)));
+        }
+        return null;
+    }
+}

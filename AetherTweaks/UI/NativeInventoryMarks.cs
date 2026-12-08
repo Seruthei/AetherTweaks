@@ -28,7 +28,8 @@ namespace AetherTweaks.UI;
 internal static unsafe class NativeInventoryMarks
 {
     public enum Corner { TopLeft, TopRight }
-    public enum Shape { Tick, Cross }
+    /// <summary>CrossLocked is a cross with a small padlock to its right, so it's wider: only for the top-left corner.</summary>
+    public enum Shape { Tick, Cross, CrossLocked }
 
     /// <summary>Returns the mark picture for an item (from <see cref="Picture"/>), or 0 for none.</summary>
     public delegate nint Provider(uint itemId, bool hq);
@@ -45,6 +46,7 @@ internal static unsafe class NativeInventoryMarks
 
     private const uint NodeIdBase = 0x5E2A_0000;
     private const int TexSize = 64;
+    private const int LockedWidth = 112;
 
     private static bool listening;
 
@@ -169,6 +171,8 @@ internal static unsafe class NativeInventoryMarks
         }
         node->PartsList = (AtkUldPartsList*)partsList;
         node->PartId = 0;
+        var width = node->PartsList->Parts[0].Width;
+        if (node->AtkResNode.Width != width) node->AtkResNode.SetWidth(width);
         if (!node->AtkResNode.IsVisible()) node->AtkResNode.ToggleVisibility(true);
     }
 
@@ -479,8 +483,9 @@ internal static unsafe class NativeInventoryMarks
         var key = (shape, Pack(colour));
         if (Pictures.TryGetValue(key, out var existing)) return existing.PartsList;
 
-        var pixels = MarkArt.Render(shape, colour, TexSize);
-        var wrap = Services.TextureProvider.CreateFromRaw(RawImageSpecification.Rgba32(TexSize, TexSize), pixels, $"AetherTweaks mark {shape}");
+        var width = shape == Shape.CrossLocked ? LockedWidth : TexSize;
+        var pixels = MarkArt.Render(shape, colour, width, TexSize);
+        var wrap = Services.TextureProvider.CreateFromRaw(RawImageSpecification.Rgba32(width, TexSize), pixels, $"AetherTweaks mark {shape}");
         var kernel = (Texture*)Services.TextureProvider.ConvertToKernelTexture(wrap, false);
 
         var space = IMemorySpace.GetUISpace();
@@ -495,7 +500,7 @@ internal static unsafe class NativeInventoryMarks
         part->UldAsset = asset;
         part->U = 0;
         part->V = 0;
-        part->Width = TexSize;
+        part->Width = (ushort)width;
         part->Height = TexSize;
 
         var list = (AtkUldPartsList*)space->Malloc((ulong)sizeof(AtkUldPartsList), 8);
@@ -553,25 +558,25 @@ internal static unsafe class NativeInventoryMarks
 /// <summary>Draws the mark pictures (anti-aliased, 4x4 samples per pixel) into RGBA pixels.</summary>
 internal static class MarkArt
 {
-    public static byte[] Render(NativeInventoryMarks.Shape shape, Vector4 colour, int size)
+    public static byte[] Render(NativeInventoryMarks.Shape shape, Vector4 colour, int width, int size)
     {
-        var px = new byte[size * size * 4];
+        var px = new byte[width * size * 4];
         const int ss = 4;
         for (var y = 0; y < size; y++)
-        for (var x = 0; x < size; x++)
+        for (var x = 0; x < width; x++)
         {
             var acc = Vector4.Zero; // premultiplied sum
             for (var sy = 0; sy < ss; sy++)
             for (var sx = 0; sx < ss; sx++)
             {
-                // Sample position in -1..1 (the mark's disc has radius 1).
+                // Sample position: the mark's disc has radius 1 around 0,0. A wide picture continues to the right.
                 var u = ((x + (sx + 0.5f) / ss) / size) * 2f - 1f;
                 var v = ((y + (sy + 0.5f) / ss) / size) * 2f - 1f;
                 var c = Badge(shape, colour, u, v);
                 acc += new Vector4(c.X * c.W, c.Y * c.W, c.Z * c.W, c.W);
             }
             acc /= ss * ss;
-            var i = (y * size + x) * 4;
+            var i = (y * width + x) * 4;
             var a = acc.W;
             px[i + 0] = (byte)(a > 0 ? Math.Clamp(acc.X / a, 0, 1) * 255 : 0);
             px[i + 1] = (byte)(a > 0 ? Math.Clamp(acc.Y / a, 0, 1) * 255 : 0);
@@ -585,6 +590,7 @@ internal static class MarkArt
     private static Vector4 Badge(NativeInventoryMarks.Shape shape, Vector4 colour, float u, float v)
     {
         var p = new Vector2(u, v);
+        if (shape == NativeInventoryMarks.Shape.CrossLocked && u > 1f) return Padlock((p - new Vector2(1.76f, -0.26f)) / 0.7f);
         var result = Vector4.Zero;
         if (p.Length() <= 0.96f) result = new Vector4(0, 0, 0, 0.72f);
 
@@ -593,6 +599,17 @@ internal static class MarkArt
             ? Seg(p, new(-0.48f, 0.04f), new(-0.13f, 0.40f)) <= half || Seg(p, new(-0.13f, 0.40f), new(0.50f, -0.36f)) <= half
             : Seg(p, new(-0.40f, -0.40f), new(0.40f, 0.40f)) <= half || Seg(p, new(-0.40f, 0.40f), new(0.40f, -0.40f)) <= half;
         return on ? colour with { W = 1f } : result;
+    }
+
+    /// <summary>An amber padlock on its own dark disc (radius 1 around 0,0).</summary>
+    private static Vector4 Padlock(Vector2 p)
+    {
+        var r = p.Length();
+        if (r > 1f) return Vector4.Zero;
+        var body = Math.Abs(p.X) <= 0.48f && p.Y is >= -0.08f and <= 0.56f;
+        var ring = Vector2.Distance(p, new Vector2(0, -0.14f));
+        var shackle = p.Y < -0.08f && ring is >= 0.20f and <= 0.42f;
+        return body || shackle ? Hex(0xFFC23D) : new Vector4(0, 0, 0, 0.78f);
     }
 
     private static float Seg(Vector2 p, Vector2 a, Vector2 b)

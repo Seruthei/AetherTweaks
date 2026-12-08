@@ -82,7 +82,7 @@ public sealed partial class BisChecker
     private unsafe List<PickRow> BuildRows(ItemInfo item, InventoryType where)
     {
         var rows = new List<PickRow>();
-        var needs = Services.Data.GetExcelSheet<Item>().GetRow(item.Id).LevelEquip;
+        var needs = item.EquipLevel;
         var worn = where == InventoryType.EquippedItems;
         var reachable = worn || IsBag(where) || where == ArmouryFor(item.Slot);
         const string elsewhere = "Move it to your bags or armoury chest first";
@@ -97,13 +97,13 @@ public sealed partial class BisChecker
                 var entry = module->GetGearset(i);
                 if (entry == null) continue;
                 uint job = entry->ClassJob;
-                if (!Applies(item, job) || (S.HideLimitedJobs && IsLimited(job))) continue;
+                if (!Wanted(item, job) || (S.HideLimitedJobs && IsLimited(job))) continue;
                 sets.Add((i, job, entry->NameString, BeatsSlot(item, slot => entry->Items[slot].ItemId, Abbr(job))));
             }
 
             foreach (var g in sets.GroupBy(s => s.Job).OrderBy(g => JobSortKey(g.Key)))
             {
-                var level = Services.Data.GetExcelSheet<ClassJob>().TryGetRow(g.Key, out var cj) ? Services.PlayerState.GetClassJobLevel(cj) : (short)0;
+                var level = JobLevel(g.Key);
                 var blocked = !reachable ? elsewhere : level < needs ? $"Needs level {needs} (you're {level})" : null;
                 var several = g.Count() > 1; // one line per gearset, so you choose which one it goes on
                 foreach (var s in g)
@@ -116,7 +116,7 @@ public sealed partial class BisChecker
         {
             foreach (var (id, r) in S.Retainers.OrderBy(kv => kv.Value.Name))
             {
-                if (r.ClassJob == 0 || !Applies(item, r.ClassJob)) continue;
+                if (r.ClassJob == 0 || !Wanted(item, r.ClassJob)) continue;
                 var items = r.Items;
                 var beats = r.GearKnown && BeatsSlot(item, slot => slot < items.Length ? items[slot] : 0, Abbr(r.ClassJob));
                 var colour = !r.GearKnown ? 4 : beats ? (S.RetainerBisColor > 0 ? S.RetainerBisColor : purple) : S.NotBisColor;
@@ -141,6 +141,7 @@ public sealed partial class BisChecker
     private void DrawPicker()
     {
         if (Equipping) { DrawEquipStatus(); return; }
+        DrawUpgradePanel();
         if (picker is not { } p) return;
 
         var mouse = ImGui.GetMousePos();

@@ -36,6 +36,8 @@ public sealed unsafe partial class BisChecker : Tweak
 
         /// <summary>Leave limited jobs (Blue Mage, Beastmaster) out, so they never claim gear ahead of retainers.</summary>
         public bool HideLimitedJobs { get; set; } = true;
+        /// <summary>Shields don't count for the mages that can hold one (Conjurer, Thaumaturge and their jobs).</summary>
+        public bool IgnoreMageShields { get; set; } = true;
         public int BisColor { get; set; } = 17;        // red
         public int NotBisColor { get; set; } = 45;     // green
         public int RetainerBisColor { get; set; } = 0; // 0 = pick the closest purple automatically
@@ -53,6 +55,11 @@ public sealed unsafe partial class BisChecker : Tweak
         public bool RetainerReplacedToBags { get; set; } = true;
         /// <summary>After equipping on a job, save the gearset so it includes the new item.</summary>
         public bool SaveGearset { get; set; } = true;
+
+        /// <summary>The panel beside the inventory that equips every upgrade in your bags.</summary>
+        public bool ShowUpgradePanel { get; set; } = true;
+        /// <summary>Items the panel leaves alone (HQ ids are +1,000,000).</summary>
+        public HashSet<uint> LeftOut { get; set; } = new();
 
         /// <summary>Retainer gear learned while visiting retainers, by retainer id.</summary>
         public Dictionary<ulong, RetainerGear> Retainers { get; set; } = new();
@@ -111,7 +118,7 @@ public sealed unsafe partial class BisChecker : Tweak
 
     // ------------------------------------------------------------------ item stats
 
-    private readonly record struct ItemInfo(uint Id, bool Hq, int ItemLevel, int Slot, uint JobCategory, Dictionary<int, int> Stats);
+    private readonly record struct ItemInfo(uint Id, bool Hq, int ItemLevel, int Slot, uint JobCategory, Dictionary<int, int> Stats, int EquipLevel, bool Unique);
 
     private static readonly Dictionary<uint, ItemInfo?> InfoCache = new();
 
@@ -142,7 +149,7 @@ public sealed unsafe partial class BisChecker : Tweak
                     for (var i = 0; i < item.BaseParamSpecial.Count; i++)
                         Add((int)item.BaseParamSpecial[i].RowId, item.BaseParamValueSpecial[i]);
 
-                result = new ItemInfo(id, hq, (int)item.LevelItem.RowId, slot, item.ClassJobCategory.RowId, stats);
+                result = new ItemInfo(id, hq, (int)item.LevelItem.RowId, slot, item.ClassJobCategory.RowId, stats, item.LevelEquip, item.IsUnique);
             }
         }
 
@@ -187,6 +194,16 @@ public sealed unsafe partial class BisChecker : Tweak
     /// <summary>The piece to beat in the slot: for rings, the weaker of the two.</summary>
     private static bool BeatsSlot(ItemInfo candidate, Func<int, uint> itemInSlot, string abbr)
     {
+        // A slot that another worn piece covers isn't free: a two-handed weapon leaves no room for a shield.
+        for (var i = 0; i < SlotCount; i++)
+        {
+            if (i == candidate.Slot) continue;
+            var other = itemInSlot(i);
+            if (other != 0 && Coverage(other)[candidate.Slot] < 0) return false;
+        }
+
+        if (candidate.Slot == 11 && candidate.Unique && (itemInSlot(11) % 500_000 == candidate.Id || itemInSlot(12) % 500_000 == candidate.Id))
+            return false; // only one can be worn
         if (candidate.Slot == 11)
             return Beats(candidate, GetInfo(itemInSlot(11)), abbr) || Beats(candidate, GetInfo(itemInSlot(12)), abbr);
         return Beats(candidate, GetInfo(itemInSlot(candidate.Slot)), abbr);
@@ -222,6 +239,13 @@ public sealed unsafe partial class BisChecker : Tweak
         return jobMain == 0 || itemMains.Contains(jobMain);
     }
 
+    /// <summary>Applies, plus the jobs left out in the settings.</summary>
+    private bool Wanted(ItemInfo item, uint classJob) =>
+        Applies(item, classJob) && !(S.IgnoreMageShields && item.Slot == 1 && classJob is 6 or 7 or 24 or 25); // CNJ, THM, WHM, BLM
+
+    private static int JobLevel(uint classJob) =>
+        Services.Data.GetExcelSheet<ClassJob>().TryGetRow(classJob, out var row) ? Services.PlayerState.GetClassJobLevel(row) : 0;
+
     private static readonly Dictionary<(uint, uint), bool> WearCache = new();
 
     private static bool JobCategoryAllows(uint category, uint classJob)
@@ -250,16 +274,17 @@ public sealed unsafe partial class BisChecker : Tweak
 
     // ------------------------------------------------------------------ verdicts
 
-    private readonly record struct Verdict(string Label, bool Bis);
+    /// <summary>CanWear = high enough level. Retainer is 0 for your own jobs; Gearset is that job's first one.</summary>
+    private sealed record Verdict(string Label, bool Bis, bool CanWear, uint Job, int Gearset, ulong Retainer);
 
     /// <summary>One verdict per job that has a gearset and can wear the item (a job with several gearsets must beat all of them).</summary>
     private static bool IsLimited(uint classJob) =>
         Services.Data.GetExcelSheet<ClassJob>().TryGetRow(classJob, out var row) && row.IsLimitedJob;
 
-    private static List<Verdict> CheckJobs(ItemInfo item, bool skipLimited)
+    private List<Verdict> CheckJobs(ItemInfo item)
     {
         var module = RaptureGearsetModule.Instance();
-        var byJob = new Dictionary<uint, bool>(); // classJob -> still BiS against every gearset seen
+        var byJob = new Dictionary<uint, (bool Bis, int Gearset)>(); // classJob -> still BiS against every gearset seen, first gearset
         if (module == null) return new();
 
         for (var i = 0; i < 100; i++)
@@ -268,16 +293,16 @@ public sealed unsafe partial class BisChecker : Tweak
             var entry = module->GetGearset(i);
             if (entry == null) continue;
             uint job = entry->ClassJob;
-            if (!Applies(item, job) || (skipLimited && IsLimited(job))) continue;
+            if (!Wanted(item, job) || (S.HideLimitedJobs && IsLimited(job))) continue;
 
             var abbr = Abbr(job);
             var beats = BeatsSlot(item, slot => entry->Items[slot].ItemId, abbr);
-            byJob[job] = byJob.TryGetValue(job, out var prev) ? prev && beats : beats;
+            byJob[job] = byJob.TryGetValue(job, out var prev) ? (prev.Bis && beats, prev.Gearset) : (beats, i);
         }
 
         return byJob
             .OrderBy(kv => JobSortKey(kv.Key))
-            .Select(kv => new Verdict(Abbr(kv.Key), kv.Value))
+            .Select(kv => new Verdict(Abbr(kv.Key), kv.Value.Bis, JobLevel(kv.Key) >= item.EquipLevel, kv.Key, kv.Value.Gearset, 0))
             .ToList();
     }
 
@@ -287,14 +312,23 @@ public sealed unsafe partial class BisChecker : Tweak
     private List<(Verdict V, bool Known)> CheckRetainers(ItemInfo item)
     {
         var list = new List<(Verdict, bool)>();
-        foreach (var r in S.Retainers.Values.OrderBy(r => r.Name))
+        foreach (var (id, r) in S.Retainers.OrderBy(kv => kv.Value.Name))
         {
-            if (r.ClassJob == 0 || !Applies(item, r.ClassJob)) continue;
-            if (!r.GearKnown) { list.Add((new Verdict(r.Name, false), false)); continue; }
+            if (r.ClassJob == 0 || !Wanted(item, r.ClassJob)) continue;
+            var canWear = r.Level >= item.EquipLevel;
+            if (!r.GearKnown) { list.Add((new Verdict(r.Name, false, canWear, r.ClassJob, -1, id), false)); continue; }
             var items = r.Items;
             var beats = BeatsSlot(item, slot => slot < items.Length ? items[slot] : 0, Abbr(r.ClassJob));
-            list.Add((new Verdict(r.Name, beats), true));
+            list.Add((new Verdict(r.Name, beats, canWear, r.ClassJob, -1, id), true));
         }
+        return list;
+    }
+
+    /// <summary>Everyone the item is an upgrade for: your jobs first, then retainers.</summary>
+    private List<Verdict> WhoWants(ItemInfo item)
+    {
+        var list = CheckJobs(item).Where(j => j.Bis).ToList();
+        if (S.CheckRetainers) list.AddRange(CheckRetainers(item).Where(r => r.Known && r.V.Bis).Select(r => r.V));
         return list;
     }
 
@@ -354,8 +388,10 @@ public sealed unsafe partial class BisChecker : Tweak
 
     private SeString? BuildBlock(ItemInfo item)
     {
-        var jobs = CheckJobs(item, S.HideLimitedJobs);
+        const string later = " later (level too low)";
+        var jobs = CheckJobs(item);
         var anyJobBis = jobs.Any(j => j.Bis);
+        var jobCanWear = jobs.Any(j => j.Bis && j.CanWear);
 
         var bisColor = (ushort)Math.Clamp(S.BisColor, 1, 1000);
         var okColor = (ushort)Math.Clamp(S.NotBisColor, 1, 1000);
@@ -366,19 +402,20 @@ public sealed unsafe partial class BisChecker : Tweak
 
         if (jobs.Count > 0)
         {
-            sb.AddUiForeground(anyJobBis ? "BiS" : "Not BiS", anyJobBis ? bisColor : okColor);
+            sb.AddUiForeground(!anyJobBis ? "Not BiS" : jobCanWear ? "BiS" : "BiS" + later, anyJobBis ? bisColor : okColor);
             sb.Add(new NewLinePayload());
             AddList(sb, jobs.Select(j => (j.Label, j.Bis ? bisColor : okColor)));
         }
 
-        if (!anyJobBis && S.CheckRetainers)
+        if (!jobCanWear && S.CheckRetainers)
         {
             var rets = CheckRetainers(item);
             if (rets.Count > 0)
             {
                 var anyRet = rets.Any(r => r.V.Bis);
                 if (jobs.Count > 0) sb.Add(new NewLinePayload());
-                sb.AddUiForeground(anyRet ? "Retainer BiS" : "Retainers: Not BiS", anyRet ? retColor : okColor);
+                var retCanWear = rets.Any(r => r.V.Bis && r.V.CanWear);
+                sb.AddUiForeground(!anyRet ? "Retainers: Not BiS" : retCanWear ? "Retainer BiS" : "Retainer BiS" + later, anyRet ? retColor : okColor);
                 sb.Add(new NewLinePayload());
                 AddList(sb, rets.Select(r => (r.Known ? r.V.Label : r.V.Label + " (?)",
                     !r.Known ? greyColor : r.V.Bis ? retColor : okColor)));
@@ -424,19 +461,22 @@ public sealed unsafe partial class BisChecker : Tweak
 
     private enum Mark { None, Mine, Retainer, NotBis }
 
-    private readonly Dictionary<uint, Mark> markCache = new();
+    private readonly Dictionary<uint, (Mark Mark, bool Later)> markCache = new();
     private DateTime markCacheAt;
 
-    /// <summary>Same rules as the tooltip: an upgrade for one of your jobs wins, then retainers.</summary>
-    private Mark Evaluate(uint rawId)
+    /// <summary>
+    /// Same rules as the tooltip: an upgrade for one of your jobs wins, then retainers. Whoever can wear it
+    /// now goes first; Later = it's an upgrade, but nobody who wants it is high enough level yet.
+    /// </summary>
+    private (Mark Mark, bool Later) Evaluate(uint rawId)
     {
         if (markCache.TryGetValue(rawId, out var m)) return m;
-        m = Mark.None;
+        m = (Mark.None, false);
         if (GetInfo(rawId) is { } item)
         {
-            if (CheckJobs(item, S.HideLimitedJobs).Any(j => j.Bis)) m = Mark.Mine;
-            else if (S.CheckRetainers && CheckRetainers(item).Any(r => r.Known && r.V.Bis)) m = Mark.Retainer;
-            else m = Mark.NotBis;
+            var wants = WhoWants(item);
+            var first = wants.FirstOrDefault(w => w.CanWear) ?? wants.FirstOrDefault();
+            m = first == null ? (Mark.NotBis, false) : (first.Retainer == 0 ? Mark.Mine : Mark.Retainer, !first.CanWear);
         }
         markCache[rawId] = m;
         return m;
@@ -452,7 +492,7 @@ public sealed unsafe partial class BisChecker : Tweak
             markCacheAt = DateTime.UtcNow;
         }
 
-        var mark = Evaluate(itemId + (hq ? 1_000_000u : 0u));
+        var (mark, later) = Evaluate(itemId + (hq ? 1_000_000u : 0u));
         if (mark == Mark.None || (mark == Mark.NotBis && !S.MarkNotBis)) return 0;
         var colourId = mark switch
         {
@@ -461,7 +501,8 @@ public sealed unsafe partial class BisChecker : Tweak
             _ => S.NotBisColor,
         };
         var colour = UiColour((uint)Math.Clamp(colourId, 1, 1000));
-        return NativeInventoryMarks.Picture(mark == Mark.NotBis ? NativeInventoryMarks.Shape.Tick : NativeInventoryMarks.Shape.Cross, colour);
+        return NativeInventoryMarks.Picture(mark == Mark.NotBis ? NativeInventoryMarks.Shape.Tick
+            : later ? NativeInventoryMarks.Shape.CrossLocked : NativeInventoryMarks.Shape.Cross, colour);
     }
 
     private static readonly Dictionary<uint, Vector4> UiColourCache = new();
@@ -555,6 +596,14 @@ public sealed unsafe partial class BisChecker : Tweak
             changed = true;
         }
 
+        var shields = S.IgnoreMageShields;
+        if (Widgets.ToggleRow("Ignore shields for mages (Thaumaturge, Conjurer, Black Mage, White Mage)", ref shields))
+        {
+            S.IgnoreMageShields = shields;
+            changed = true;
+        }
+        Widgets.Faint("A shield is never an upgrade for anyone holding a two-handed weapon, whatever this is set to.");
+
         var marks = S.MarkInventory;
         if (Widgets.ToggleRow("Mark gear icons in your bags and retainer bags", ref marks))
         {
@@ -567,6 +616,23 @@ public sealed unsafe partial class BisChecker : Tweak
             if (Widgets.ToggleRow("Also tick gear nobody needs (otherwise only upgrades get an X)", ref ticks))
             {
                 S.MarkNotBis = ticks;
+                changed = true;
+            }
+            Widgets.Faint("A small padlock beside the X means nobody who wants the item is high enough level yet.");
+        }
+
+        var panel = S.ShowUpgradePanel;
+        if (Widgets.ToggleRow("Show a panel beside the inventory that equips every upgrade in your bags", ref panel))
+        {
+            S.ShowUpgradePanel = panel;
+            changed = true;
+        }
+        if (S.ShowUpgradePanel)
+        {
+            Widgets.Faint("Each item goes to the first job, then the first retainer, it's an upgrade for and who is high enough level. It always saves the gearsets it changes. Retainers never get an item that's in one of your gearsets.");
+            if (S.LeftOut.Count > 0 && Widgets.SmallButton($"Stop leaving out {S.LeftOut.Count} item{(S.LeftOut.Count == 1 ? "" : "s")}##leftout"))
+            {
+                S.LeftOut.Clear();
                 changed = true;
             }
         }

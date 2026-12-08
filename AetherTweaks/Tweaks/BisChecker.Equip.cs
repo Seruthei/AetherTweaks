@@ -175,7 +175,7 @@ public sealed partial class BisChecker
         var to = new Spot(worn, slot);
         var old = RawAt(to);
         if (old == item.Raw) throw new EquipStop($"{who} is already wearing {name}");
-        if (SlotClash(worn, slot, item.Raw)) throw new EquipStop($"{name} can't be worn together with {who}'s other gear (one piece covers two slots), so equip it by hand");
+        if (SlotClash(i => RawAt(new Spot(worn, i)), slot, item.Raw)) throw new EquipStop($"{name} can't be worn together with {who}'s other gear (one piece covers two slots), so equip it by hand");
 
         var before = OwnGear(item.Info.Slot).ToDictionary(x => x.Spot, x => x.Raw);
         var result = Move(from, to);
@@ -235,7 +235,16 @@ public sealed partial class BisChecker
     {
         var who = S.Retainers.TryGetValue(row.RetainerId, out var known) ? known.Name : "your retainer";
         if (Find(item) == null) throw new EquipStop($"{name} is no longer in your bags or armoury chest");
+        foreach (var s in OpenRetainerGear(row.RetainerId, row.Job, who)) yield return s;
 
+        equipStatus = $"Equipping {name} on {who}";
+        foreach (var s in PutOn(InventoryType.RetainerEquippedItems, item, name, Abbr(row.Job), who)) yield return s;
+        // The gear window stays open, so you can see the result or equip another piece straight away.
+    }
+
+    /// <summary>Gets to a retainer's gear window, going to a summoning bell first if need be.</summary>
+    private IEnumerable<Step> OpenRetainerGear(ulong id, uint job, string who)
+    {
         // AutoRetainer would otherwise start its own work when the bell opens.
         if (!AutoRetainerSuppressed()) quietedAutoRetainer = SetAutoRetainerSuppressed(true);
 
@@ -254,7 +263,7 @@ public sealed partial class BisChecker
             if (!Services.Condition[ConditionFlag.OccupiedSummoningBell] && !IsReady("RetainerList")) throw new EquipStop("the summoning bell was closed");
 
             var at = WhereAtBell();
-            var right = ActiveRetainer() == row.RetainerId;
+            var right = ActiveRetainer() == id;
             if (at == At.Gear && right && (menuSeen || !VentureFinished())) break;
             switch (at)
             {
@@ -279,7 +288,7 @@ public sealed partial class BisChecker
                 case At.Gear: CloseRetainerGear(); break;
                 case At.Bags: CloseRetainerBags(); break;
                 case At.List:
-                    if (!SelectRetainer(row.RetainerId)) throw new EquipStop($"{who} isn't on the retainer list");
+                    if (!SelectRetainer(id)) throw new EquipStop($"{who} isn't on the retainer list");
                     break;
             }
             yield return new Step(() => WhereAtBell() != at, at == At.Talk ? 800 : 3000, 250);
@@ -287,12 +296,34 @@ public sealed partial class BisChecker
         }
 
         yield return new Step(() => WhereAtBell() == At.Gear && ContainerLoaded(InventoryType.RetainerEquippedItems), 6000, 900);
-        if (!stepOk || ActiveRetainer() != row.RetainerId) throw new EquipStop($"{who}'s gear didn't load");
-        if (ActiveRetainerJob() != row.Job) throw new EquipStop($"{who} isn't {Abbr(row.Job)} any more");
+        if (!stepOk || ActiveRetainer() != id) throw new EquipStop($"{who}'s gear didn't load");
+        if (ActiveRetainerJob() != job) throw new EquipStop($"{who} isn't {Abbr(job)} any more");
+    }
 
-        equipStatus = $"Equipping {name} on {who}";
-        foreach (var s in PutOn(InventoryType.RetainerEquippedItems, item, name, Abbr(row.Job), who)) yield return s;
-        // The gear window stays open, so you can see the result or equip another piece straight away.
+    /// <summary>Closes whatever is open at the summoning bell, and the bell itself.</summary>
+    private IEnumerable<Step> LeaveBell()
+    {
+        equipStatus = "Leaving the summoning bell";
+        static bool AtBell() => Services.Condition[ConditionFlag.OccupiedSummoningBell] || IsReady("RetainerList");
+        var deadline = DateTime.UtcNow.AddSeconds(25);
+        while (AtBell())
+        {
+            if (DateTime.UtcNow > deadline) throw new EquipStop("couldn't leave the summoning bell");
+            var at = WhereAtBell();
+            switch (at)
+            {
+                case At.Talk: ClickTalk(); break;
+                case At.Report: throw new EquipStop("a venture report is open, so close that first");
+                case At.Menu:
+                    if (!SelectEntry("Quit")) throw new EquipStop("the retainer menu has no \"Quit\" entry");
+                    break;
+                case At.Gear: CloseRetainerGear(); break;
+                case At.Bags: CloseRetainerBags(); break;
+                case At.List: CloseRetainerList(); break;
+            }
+            yield return new Step(() => WhereAtBell() != at || !AtBell(), at == At.Talk ? 800 : 3000, 250);
+        }
+        yield return new Step(() => !AtBell() && Settled(), 3000, 500);
     }
 
     // ------------------------------------------------------------------ getting to a bell
@@ -513,20 +544,28 @@ public sealed partial class BisChecker
     }
 
     /// <summary>True if the new piece would cover a slot that's in use, or a worn piece covers the new one's slot.</summary>
-    private static bool SlotClash(InventoryType worn, int slot, uint raw)
+    private static bool SlotClash(Func<int, uint> wornIn, int slot, uint raw)
     {
         var covers = Coverage(raw);
         for (var i = 0; i < SlotCount; i++)
         {
             if (i == slot) continue;
-            var other = RawAt(new Spot(worn, i));
+            var other = wornIn(i);
             if (other != 0 && (covers[i] < 0 || Coverage(other)[slot] < 0)) return true;
         }
         return false;
     }
 
+    private static readonly Dictionary<uint, sbyte[]> CoverageCache = new();
+
     /// <summary>Per equipment slot: 1 = goes there, -1 = blocks that slot.</summary>
     private static sbyte[] Coverage(uint raw)
+    {
+        if (!CoverageCache.TryGetValue(raw, out var covers)) CoverageCache[raw] = covers = ReadCoverage(raw);
+        return covers;
+    }
+
+    private static sbyte[] ReadCoverage(uint raw)
     {
         if (!Services.Data.GetExcelSheet<Item>().TryGetRow(raw % 1_000_000, out var item) || item.EquipSlotCategory.ValueNullable is not { } c)
             return new sbyte[SlotCount];
@@ -614,6 +653,12 @@ public sealed partial class BisChecker
             var a = VisibleAddon(name);
             if (a != null) a->Close(true);
         }
+    }
+
+    private static unsafe void CloseRetainerList()
+    {
+        var a = VisibleAddon("RetainerList");
+        if (a != null) a->Close(true);
     }
 
     private static unsafe ulong ActiveRetainer()
