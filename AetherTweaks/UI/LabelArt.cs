@@ -4,6 +4,13 @@ using System.Numerics;
 
 namespace AetherTweaks.UI;
 
+/// <summary>How a number looks: its colour, what's behind it, and a rim around the outside (RimSize in 64ths of the label's height, 0 for none).</summary>
+internal sealed record LabelLook(Vector4 Ink, Vector4 Fill, Vector4 Rim = default, int RimSize = 0)
+{
+    /// <summary>On a dark, slightly see-through pill.</summary>
+    public static LabelLook Plain(Vector4 ink) => new(ink, new Vector4(0, 0, 0, 0.78f));
+}
+
 /// <summary>Draws short numbers such as "+54" for inventory icons: thick rounded strokes on a dark pill, readable when tiny.</summary>
 internal static class LabelArt
 {
@@ -14,20 +21,25 @@ internal static class LabelArt
     public static int WidthOf(string text, int height) =>
         (int)MathF.Ceiling(height * (Side * 2 + text.Length * GlyphWidth * Height + (text.Length - 1) * Gap));
 
-    /// <summary>RGBA pixels, <see cref="WidthOf"/> wide.</summary>
-    public static byte[] Render(string text, Vector4 colour, int height)
+    /// <summary>
+    /// RGBA pixels, <see cref="WidthOf"/> wide and 64 high. A rim goes around the outside, so the picture is that
+    /// many pixels bigger on every side and the number stays just as readable.
+    /// </summary>
+    public static byte[] Render(string text, LabelLook look)
     {
-        var width = WidthOf(text, height);
-        var aspect = (float)width / height;
-        var px = new byte[width * height * 4];
+        const int height = 64;
+        var rim = look.RimSize;
+        int inner = WidthOf(text, height), width = inner + rim * 2, tall = height + rim * 2;
+        var aspect = (float)inner / height;
+        var px = new byte[width * tall * 4];
         var glyphs = new List<Vector2[]>[text.Length];
         for (var i = 0; i < text.Length; i++) glyphs[i] = Strokes(text[i]);
 
-        for (var y = 0; y < height; y++)
+        for (var y = 0; y < tall; y++)
         for (var x = 0; x < width; x++)
         {
-            // Everything in picture heights; one pixel of soft edge either way.
-            var p = new Vector2((x + 0.5f) / height, (y + 0.5f) / height);
+            // Everything in label heights, from the label's own corner; one pixel of soft edge either way.
+            var p = new Vector2((x - rim + 0.5f) / height, (y - rim + 0.5f) / height);
             var d = float.MaxValue;
             for (var g = 0; g < glyphs.Length; g++)
             {
@@ -41,17 +53,34 @@ internal static class LabelArt
 
             var r = 0.5f - 1f / height;
             var pill = Distance(p, new Vector2(0.5f, 0.5f), new Vector2(Math.Max(0.5f, aspect - 0.5f), 0.5f));
-            var back = Math.Clamp((r - pill) * height + 0.5f, 0f, 1f) * 0.78f;
+            var body = look.Fill;
+            if (rim > 0) body = Vector4.Lerp(body, look.Rim, Math.Clamp((pill - r) * height + 0.5f, 0f, 1f));
+            var back = Math.Clamp((r - pill) * height + rim + 0.5f, 0f, 1f) * body.W;
 
             var a = ink + back * (1 - ink);
             var o = (y * width + x) * 4;
             if (a <= 0) continue;
-            px[o] = (byte)(Math.Clamp(colour.X * ink / a, 0, 1) * 255);
-            px[o + 1] = (byte)(Math.Clamp(colour.Y * ink / a, 0, 1) * 255);
-            px[o + 2] = (byte)(Math.Clamp(colour.Z * ink / a, 0, 1) * 255);
+            var c = (look.Ink * ink + body * (back * (1 - ink))) / a;
+            px[o] = (byte)(Math.Clamp(c.X, 0, 1) * 255);
+            px[o + 1] = (byte)(Math.Clamp(c.Y, 0, 1) * 255);
+            px[o + 2] = (byte)(Math.Clamp(c.Z, 0, 1) * 255);
             px[o + 3] = (byte)(a * 255);
         }
         return px;
+    }
+
+    /// <summary>The number's strokes for a label of this height, measured from its top left corner, and how thick they are.</summary>
+    public static (List<(Vector2 From, Vector2 To)> Lines, float Thickness) Outline(string text, float height)
+    {
+        var lines = new List<(Vector2, Vector2)>();
+        for (var g = 0; g < text.Length; g++)
+        {
+            var origin = new Vector2(Side + g * (GlyphWidth * Height + Gap), Top);
+            foreach (var line in Strokes(text[g]))
+                for (var i = 1; i < line.Length; i++)
+                    lines.Add(((origin + line[i - 1] * Height) * height, (origin + line[i] * Height) * height));
+        }
+        return (lines, Stroke * 2 * height);
     }
 
     /// <summary>A character's lines in a box 0.6 wide and 1 high, y pointing down.</summary>

@@ -178,11 +178,19 @@ internal static unsafe class NativeInventoryMarks
         node->PartsList = (AtkUldPartsList*)partsList;
         node->PartId = 0;
         var width = node->PartsList->Parts[0].Width;
-        if (node->AtkResNode.Width != width)
+        var height = node->PartsList->Parts[0].Height;
+        if (node->AtkResNode.Width != width || node->AtkResNode.Height != height)
         {
-            // In the right corner a wider picture grows to the left, so it stays inside the square.
-            if (rightAligned) node->AtkResNode.SetXFloat(node->AtkResNode.X + (node->AtkResNode.Width - width) * node->AtkResNode.ScaleX);
+            // In the right corner a wider picture grows to the left, so it stays inside the square. Extra height is
+            // a rim around the label: it goes outside, so the number itself doesn't move.
+            if (rightAligned)
+            {
+                var scale = node->AtkResNode.ScaleX;
+                var rim = (height - node->AtkResNode.Height) / 2f * scale;
+                node->AtkResNode.SetPositionFloat(node->AtkResNode.X + (node->AtkResNode.Width - width) * scale + rim, node->AtkResNode.Y - rim);
+            }
             node->AtkResNode.SetWidth(width);
+            node->AtkResNode.SetHeight(height);
         }
         if (!node->AtkResNode.IsVisible()) node->AtkResNode.ToggleVisibility(true);
     }
@@ -496,16 +504,23 @@ internal static unsafe class NativeInventoryMarks
         return Create((shape, "", Pack(colour)), MarkArt.Render(shape, colour, width, TexSize), width);
     }
 
-    /// <summary>The same for a short number ("+54"). Wider than a mark: up to three characters leave room for one in the other corner.</summary>
-    public static nint Label(string text, Vector4 colour)
+    /// <summary>
+    /// The same for a short number ("+54"). Wider than a mark: up to three characters leave room for one in the
+    /// other corner. A look with a rim is only for the top-right corner.
+    /// </summary>
+    public static nint Label(string text, LabelLook look)
     {
-        if (Pictures.TryGetValue((default, text, Pack(colour)), out var existing)) return existing.PartsList;
-        return Create((default, text, Pack(colour)), LabelArt.Render(text, colour, TexSize), LabelArt.WidthOf(text, TexSize));
+        if (Labels.TryGetValue((text, look), out var existing)) return existing;
+        var rim = look.RimSize * 2;
+        return Labels[(text, look)] = Create((default, $"{text} {Labels.Count}", 0), LabelArt.Render(text, look), LabelArt.WidthOf(text, TexSize) + rim, TexSize + rim);
     }
 
-    private static nint Create((Shape, string, uint) key, byte[] pixels, int width)
+    /// <summary>Labels among the <see cref="Pictures"/>, which own them.</summary>
+    private static readonly Dictionary<(string, LabelLook), nint> Labels = new();
+
+    private static nint Create((Shape, string, uint) key, byte[] pixels, int width, int height = TexSize)
     {
-        var wrap = Services.TextureProvider.CreateFromRaw(RawImageSpecification.Rgba32(width, TexSize), pixels, "AetherTweaks inventory mark");
+        var wrap = Services.TextureProvider.CreateFromRaw(RawImageSpecification.Rgba32(width, height), pixels, "AetherTweaks inventory mark");
         var kernel = (Texture*)Services.TextureProvider.ConvertToKernelTexture(wrap, false);
 
         var space = IMemorySpace.GetUISpace();
@@ -521,7 +536,7 @@ internal static unsafe class NativeInventoryMarks
         part->U = 0;
         part->V = 0;
         part->Width = (ushort)width;
-        part->Height = TexSize;
+        part->Height = (ushort)height;
 
         var list = (AtkUldPartsList*)space->Malloc((ulong)sizeof(AtkUldPartsList), 8);
         list->Id = 1;
@@ -550,6 +565,7 @@ internal static unsafe class NativeInventoryMarks
             IMemorySpace.Free(pl, (ulong)sizeof(AtkUldPartsList));
         }
         Pictures.Clear();
+        Labels.Clear();
     }
 
     private static uint Pack(Vector4 c) =>

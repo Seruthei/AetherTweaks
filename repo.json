@@ -3,7 +3,7 @@
     "Author":  "AetherTweaks contributors",
     "Name":  "AetherTweaks",
     "InternalName":  "AetherTweaks",
-    "AssemblyVersion":  "0.19.0.0",
+    "AssemblyVersion":  "0.19.1.0",
     "Punchline":  "A grab-bag of small UI and quality-of-life tweaks.",
     "Description":  "A collection of small, individually toggleable tweaks, plus a checklist planner and a duty/quest completion tracker. Open with /aethertweaks or /atweaks.",
     "ApplicableVersion":  "any",
@@ -19,8 +19,8 @@
     "DownloadLinkInstall":  "https://raw.githubusercontent.com/Seruthei/AetherTweaks/main/download/latest.zip",
     "DownloadLinkUpdate":  "https://raw.githubusercontent.com/Seruthei/AetherTweaks/main/download/latest.zip",
     "DownloadLinkTesting":  "https://raw.githubusercontent.com/Seruthei/AetherTweaks/main/download/latest.zip",
-    "Changelog":  "New: Materia Strength\n- Shows what each materia gives (like +54) on its icon in your bags and retainer bags. Green is the strongest for that stat, red is weaker. Amber is weaker too, but worth keeping if you overmeld.\n- Filters: flag the materia you\u0027re looking for with a green tick or a red X. Choose the kinds, and levels if you want. Add as many filters as you like.\n- It\u0027s off until you turn it on, under Inventory. This one was requested on our Discord, so keep the ideas coming!\n\nBiS Checker now does materia\n- Materia that belongs in an open slot of one of your jobs\u0027 gear gets the X, if it fits under the piece\u0027s stat cap. On the job you\u0027re playing, the tooltip says which piece it goes in, starting with your head piece.\n- Right-click the materia, open BiS Checker and pick a job: it switches to that job and melds it.\n- Combat jobs follow The Balance\u0027s stat priorities. Crafters and gatherers follow Teamcraft\u0027s melding guides.\n- Overmelding is off by default, since a failed overmeld destroys the materia.\n- You can now set your own job order. The upgrade panel follows it too.\n\nRight-click melding is brand new, so try it with a cheap materia first and please say if it stops partway.",
-    "LastUpdate":  1796732459,
+    "Changelog":  "Materia Strength: the strongest materia now stand out\n- The strongest materia\u0027s number now has a gold border, so you can tell it from the almost strongest at a glance.\n- Prefer something else? Pick from six looks in the tweak\u0027s settings: gold, white or green border, solid gold, solid green, or the plain green from before. Each one shows an example.",
+    "LastUpdate":  1796733442,
     "IconUrl":  "https://raw.githubusercontent.com/Seruthei/AetherTweaks/main/images/icon.png"
 }
 ]

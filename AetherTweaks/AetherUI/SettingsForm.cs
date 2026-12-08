@@ -175,6 +175,10 @@ public sealed class SettingsForm
         if (!probing && !Searching) Widgets.Colored(text, color ?? Theme.TextFaint, wrap: true);
     }
 
+    /// <summary>A name and explanation with a control of your own, controlWidth wide. Return true from draw if the setting changed.</summary>
+    public void Control(string label, float controlWidth, Func<bool> draw, string? help = null, bool sub = false) =>
+        Row(label, help, controlWidth, sub, () => { if (draw()) changed = true; });
+
     /// <summary>Anything else. It's found by its keywords. Return true if a setting changed.</summary>
     public void Custom(string keywords, Func<bool> draw)
     {

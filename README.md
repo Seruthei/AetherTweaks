@@ -35,7 +35,7 @@ switched off; turn on the ones you want.
 | Desynthesis XP Highlight | Items | Colours the Desynthesizable number red in tooltips when desynthesizing would give you experience. Works on its own; with Simple Tweaks' desynthesis tooltip it colours your skill number too. |
 | Auto Materia Extraction | Items | Extracts materia from 100%-spiritbond equipped gear once you're out of combat and duties. |
 | Registered Item Marks | Inventory | Green tick / red X on cards, minions, mounts, framer's kits and other registerables in your bags, and green/red names in shop lists. |
-| Materia Strength | Inventory | Shows what each materia gives (like +54) on its icon: green is the strongest for that stat, amber the strongest for the last overmeld slots, red the rest. Filters flag the kinds and levels you're looking for with a green tick or red X. |
+| Materia Strength | Inventory | Shows what each materia gives (like +54) on its icon. The strongest for that stat stands out with a gold border (or pick another look), amber is the strongest for the last overmeld slots, red the rest. Filters flag the kinds and levels you're looking for with a green tick or red X. |
 | Split Stack Into Singles | Inventory | Adds a button to "Remove how many from stack?" that splits the whole stack into stacks of 1. |
 | Combine Stacks | Inventory | Right-click menu entry that merges all partial stacks of an item in that inventory. |
 | Move to Bag Hotkeys | Inventory | Hover an item and press Ctrl+1 to Ctrl+4 (adjustable) to move it to that bag. |

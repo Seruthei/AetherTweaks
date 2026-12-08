@@ -17,6 +17,9 @@ namespace AetherTweaks.Tweaks;
 /// </summary>
 public sealed class MateriaStrength : Tweak
 {
+    /// <summary>How the strongest materia's number looks. Saved by number, so only add to the end.</summary>
+    public enum BestLook { GoldBorder, WhiteBorder, GreenBorder, SolidGold, SolidGreen, Plain }
+
     [Serializable]
     public class Settings
     {
@@ -24,6 +27,8 @@ public sealed class MateriaStrength : Tweak
         public bool ShowNumbers { get; set; } = true;
         /// <summary>Leave the strongest materia without a number, so only the ones to get rid of stand out.</summary>
         public bool OnlyWeaker { get; set; }
+        /// <summary>Sets the strongest materia apart from the almost strongest.</summary>
+        public BestLook Best { get; set; } = BestLook.GoldBorder;
         /// <summary>Materia to flag. The first one that matches decides which flag.</summary>
         public List<MateriaFilter> Filters { get; set; } = new();
     }
@@ -32,12 +37,29 @@ public sealed class MateriaStrength : Tweak
     public override string Name => "Materia Strength";
     public override string Category => "Inventory";
     public override string Description =>
-        "Shows how much each materia gives (like +54) on its icon in your bags and retainer bags. Green is the strongest there is for that stat, red is weaker. You can also flag the materia you're looking for with a tick or an X.";
+        "Shows how much each materia gives (like +54) on its icon in your bags and retainer bags. The strongest there is for each stat stands out, and weaker ones are red. You can also flag the materia you're looking for with a tick or an X.";
     public override bool HasSettings => true;
 
     private Settings S => Config.MateriaStrength;
 
     private static readonly Vector4 Green = new(0.40f, 0.93f, 0.45f, 1f), Amber = new(1f, 0.78f, 0.25f, 1f), Red = new(1f, 0.42f, 0.38f, 1f);
+    private static readonly LabelLook AmberLook = LabelLook.Plain(Amber), RedLook = LabelLook.Plain(Red);
+
+    private static readonly Vector4 Gold = new(1f, 0.82f, 0.10f, 1f), BrightGreen = new(0.30f, 0.92f, 0.36f, 1f), Black = new(0, 0, 0, 1f), White = new(1, 1, 1, 1);
+
+    /// <summary>In the order of the drop-down.</summary>
+    private static readonly (BestLook Id, string Name, LabelLook Look)[] BestLooks =
+    {
+        (BestLook.GoldBorder, "Gold border", new(Green, Black, Gold, 8)),
+        (BestLook.WhiteBorder, "White border", new(Green, Black, White, 8)),
+        (BestLook.GreenBorder, "Green border", new(Green, Black, Green, 8)),
+        (BestLook.SolidGold, "Solid gold", new(new Vector4(0.13f, 0.07f, 0, 1), Gold, new Vector4(1f, 0.97f, 0.85f, 1f), 5)),
+        (BestLook.SolidGreen, "Solid green", new(new Vector4(0, 0.10f, 0.02f, 1), BrightGreen, new Vector4(0.94f, 1f, 0.94f, 1f), 5)),
+        (BestLook.Plain, "Plain green", LabelLook.Plain(Green)),
+    };
+
+    private LabelLook BestOne => (BestLooks.FirstOrDefault(l => l.Id == S.Best).Look) ?? BestLooks[0].Look;
+
     private static readonly Vector4 TickGreen = new(0.45f, 0.88f, 0.45f, 1f), CrossRed = new(0.93f, 0.30f, 0.30f, 1f); // as on Registered Item Marks
 
     private Dictionary<uint, (int Value, MeldRules.Strength Strength)>? known;
@@ -64,9 +86,9 @@ public sealed class MateriaStrength : Tweak
         if (!known.TryGetValue(itemId, out var m) || (S.OnlyWeaker && m.Strength == MeldRules.Strength.Best)) return 0;
         return NativeInventoryMarks.Label($"+{m.Value}", m.Strength switch
         {
-            MeldRules.Strength.Best => Green,
-            MeldRules.Strength.BestOvermeld => Amber,
-            _ => Red,
+            MeldRules.Strength.Best => BestOne,
+            MeldRules.Strength.BestOvermeld => AmberLook,
+            _ => RedLook,
         });
     }
 
@@ -88,12 +110,62 @@ public sealed class MateriaStrength : Tweak
         f.Toggle("Show the number", S.ShowNumbers, v => S.ShowNumbers = v, "What the materia gives, in the icon's top right corner.");
         if (S.ShowNumbers)
         {
-            f.Toggle("Only on weaker materia", S.OnlyWeaker, v => S.OnlyWeaker = v, "Leaves the strongest ones (green) without a number.", sub: true);
-            f.Note("Green: the strongest for its stat. Amber: weaker, but the strongest that fits in the last overmeld slots, so worth keeping if you overmeld. Red: everything else. +0 is old materia that no longer does anything.");
+            f.Toggle("Only on weaker materia", S.OnlyWeaker, v => S.OnlyWeaker = v, "Leaves the strongest ones without a number.", sub: true);
+            if (!S.OnlyWeaker)
+                f.Control("Strongest materia", Theme.Px(220), () => DrawBestLook(Theme.Px(220)), "How the number looks on the highest materia, so it stands out from the almost highest.", sub: true);
+            f.Note("Amber: weaker, but the strongest that fits in the last overmeld slots, so worth keeping if you overmeld. Red: everything else. +0 is old materia that no longer does anything.");
         }
 
         f.Custom("filters flag materia type level grade hunt tick check mark red x", DrawFilters);
         f.Note("Flags go in the icon's top left corner, in place of BiS Checker's mark. If several filters match a materia, the top one decides.");
+    }
+
+    /// <summary>The looks to choose from, each with an example.</summary>
+    private bool DrawBestLook(float width)
+    {
+        const string example = "+54";
+        var changed = false;
+        var line = ImGui.GetTextLineHeight();
+        var size = line + Theme.Px(2);
+        var wide = LabelArt.WidthOf(example, 64) / 64f * size;
+        var indent = new string(' ', (int)MathF.Ceiling((wide + Theme.Px(14)) / ImGui.CalcTextSize(" ").X));
+        var current = BestLooks.FirstOrDefault(l => l.Id == S.Best);
+        if (current.Look == null) current = BestLooks[0];
+        var nudge = new Vector2(Theme.Px(3), (line - size) / 2);
+        var at = ImGui.GetCursorScreenPos() + ImGui.GetStyle().FramePadding + nudge;
+        var outer = ImGui.GetWindowDrawList();
+
+        ImGui.SetNextItemWidth(width);
+        Widgets.PushMenu();
+        if (Widgets.BeginSelect("##best", indent + current.Name))
+        {
+            foreach (var (id, name, look) in BestLooks)
+            {
+                var pos = ImGui.GetCursorScreenPos() + nudge;
+                if (ImGui.Selectable(indent + name, id == current.Id) && id != current.Id) { S.Best = id; changed = true; }
+                DrawLabel(ImGui.GetWindowDrawList(), pos, size, example, look);
+            }
+            ImGui.EndCombo();
+        }
+        Widgets.PopMenu();
+        DrawLabel(outer, at, size, example, current.Look);
+        return changed;
+    }
+
+    /// <summary>The same picture as on the item icon, drawn in our own window.</summary>
+    private static void DrawLabel(ImDrawListPtr dl, Vector2 pos, float height, string text, LabelLook look)
+    {
+        var size = new Vector2(LabelArt.WidthOf(text, 64) / 64f * height, height);
+        var rim = new Vector2(look.RimSize / 64f * height);
+        if (look.RimSize > 0) dl.AddRectFilled(pos - rim, pos + size + rim, Theme.U32(look.Rim), height / 2 + rim.X);
+        dl.AddRectFilled(pos, pos + size, Theme.U32(look.Fill), height / 2);
+        var (lines, thick) = LabelArt.Outline(text, height);
+        var ink = Theme.U32(look.Ink);
+        foreach (var (from, to) in lines)
+        {
+            dl.AddLine(pos + from, pos + to, ink, thick);
+            dl.AddCircleFilled(pos + to, thick / 2, ink, 8);
+        }
     }
 
     private bool DrawFilters()
