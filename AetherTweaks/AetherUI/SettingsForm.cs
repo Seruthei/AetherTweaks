@@ -35,10 +35,30 @@ public sealed class SettingsForm
     {
         this.width = width;
         changed = found = probing = false;
-        if (searchHint == null) { search = ""; return; }
+        if (searchHint == null) { search = ""; words = []; return; }
         Widgets.Search("##settings", ref search, searchHint, Math.Min(width, Theme.Px(340)));
+        if (search != split) words = (split = search).Split(' ', StringSplitOptions.RemoveEmptyEntries);
         Widgets.Space(2);
     }
+
+    private string split = "";
+    private string[] words = [];
+    private string sectionTitle = "";
+
+    /// <summary>
+    /// Starts rows inside a card that's already open, with no search box and no sections: for a few settings
+    /// that belong to something else on the page. End() as usual.
+    /// </summary>
+    public void BeginRows()
+    {
+        width = Widgets.CardInnerWidth;
+        (search, split, words) = ("", "", []);
+        changed = found = probing = false;
+        sectionMatches = firstRow = true;
+    }
+
+    /// <summary>Says a setting changed, for a Button whose click changes one.</summary>
+    public void MarkChanged() => changed = true;
 
     /// <summary>Ends the page. Returns true if a setting changed, which is when to save.</summary>
     public bool End()
@@ -50,7 +70,8 @@ public sealed class SettingsForm
     /// <summary>A card of settings that can be folded. Start rarely-needed ones folded.</summary>
     public void Section(string title, FontAwesomeIcon icon, Action rows, string? help = null, bool open = true)
     {
-        sectionMatches = !Searching || Hit(title);
+        sectionTitle = title;
+        sectionMatches = !Searching || Hit(title, null, null);
         if (!sectionMatches)
         {
             (probing, anyMatch) = (true, false);
@@ -72,12 +93,21 @@ public sealed class SettingsForm
         ImGui.PopID();
     }
 
-    private bool Hit(string? text) => text != null && text.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase);
+    /// <summary>Every word typed has to be somewhere in these, in any order: "price retainer" finds "Retainer price".</summary>
+    private bool Hit(string a, string? b, string? c)
+    {
+        foreach (var w in words)
+        {
+            if (!a.Contains(w, StringComparison.OrdinalIgnoreCase) && b?.Contains(w, StringComparison.OrdinalIgnoreCase) != true
+                && c?.Contains(w, StringComparison.OrdinalIgnoreCase) != true) return false;
+        }
+        return true;
+    }
 
     /// <summary>Whether to draw a row with this text right now.</summary>
     private bool Show(string label, string? help)
     {
-        bool hit = !Searching || sectionMatches || Hit(label) || Hit(help);
+        bool hit = !Searching || sectionMatches || Hit(label, help, sectionTitle);
         if (!probing) return hit;
         anyMatch |= hit;
         return false;
@@ -201,6 +231,11 @@ public sealed class SettingsForm
             float x = Widgets.CardInnerLeft + Theme.Px(5);
             ImGui.GetWindowDrawList().AddLine(new Vector2(x, y), new Vector2(x, bottom), Theme.U32(Theme.Alpha(Theme.Accent, 0.4f)), Theme.Px(2));
         }
+        // A faint band under the mouse, so the eye can follow a name across to its control.
+        Vector2 min = new(Widgets.CardInnerLeft - Theme.Px(6), y - Theme.Px(3)), max = new(right + Theme.Px(6), bottom + Theme.Px(3));
+        if (ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(min, max))
+            ImGui.GetWindowDrawList().AddRectFilled(min, max, Theme.U32(Theme.Alpha(Theme.White, 0.028f)), Theme.Px(6));
+
         ImGui.SetCursorScreenPos(new Vector2(Widgets.CardInnerLeft, bottom));
         ImGui.Dummy(Vector2.Zero);
         ImGui.PopID();

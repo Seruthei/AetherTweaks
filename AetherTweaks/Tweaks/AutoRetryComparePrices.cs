@@ -189,53 +189,13 @@ public sealed unsafe class AutoRetryComparePrices : Tweak
     }
 
 
-    public override bool DrawSettings()
+    public override void DrawSettings(SettingsForm f)
     {
-        var changed = false;
-
-        var delay = S.RetryDelaySeconds;
-        if (ImGui.SliderFloat("Delay before retrying (s)", ref delay, 0.1f, 3f, "%.1f"))
-        {
-            S.RetryDelaySeconds = delay;
-            changed = true;
-        }
-
-        var max = S.MaxRetries;
-        if (ImGui.SliderInt("Max retries per item", ref max, 1, 10))
-        {
-            S.MaxRetries = max;
-            changed = true;
-        }
-
-        var announce = S.AnnounceInChat;
-        if (Widgets.ToggleRow("Print to chat when retrying", ref announce))
-        {
-            S.AnnounceInChat = announce;
-            changed = true;
-        }
-
-        var stuck = S.StuckSeconds;
-        if (ImGui.SliderFloat("Retry if stuck loading for (s)", ref stuck, 0.5f, 10f, "%.1f"))
-        {
-            S.StuckSeconds = stuck;
-            changed = true;
-        }
-
-        var loading = S.LoadingText;
-        if (ImGui.InputText("Loading message", ref loading, 64))
-        {
-            S.LoadingText = loading;
-            changed = true;
-        }
-
-        var text = S.ThrottleText;
-        if (ImGui.InputText("Throttle message", ref text, 128))
-        {
-            S.ThrottleText = text;
-            changed = true;
-        }
-        Widgets.Faint("Only change this if your game isn't in English.");
-
-        return changed;
+        f.Slider("Delay before retrying", S.RetryDelaySeconds, v => S.RetryDelaySeconds = v, 0.1f, 3f, format: "%.1f s");
+        f.Slider("Max retries per item", S.MaxRetries, v => S.MaxRetries = v, 1, 10);
+        f.Toggle("Print to chat when retrying", S.AnnounceInChat, v => S.AnnounceInChat = v);
+        f.Slider("Retry if stuck loading for", S.StuckSeconds, v => S.StuckSeconds = v, 0.5f, 10f, format: "%.1f s");
+        f.Text("Loading message", S.LoadingText, v => S.LoadingText = v, "Only change this if your game isn't in English.");
+        f.Text("Throttle message", S.ThrottleText, v => S.ThrottleText = v, "Only change this if your game isn't in English.");
     }
 }

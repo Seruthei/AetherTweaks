@@ -217,48 +217,33 @@ public sealed unsafe class PartyListStatusLimit : Tweak
         hiddenNodes.Clear();
     }
 
-    public override bool DrawSettings()
+    public override void DrawSettings(SettingsForm f)
     {
-        var changed = false;
-
-        var max = S.MaxIcons;
-        if (ImGui.SliderInt("Icons per member", ref max, 0, 5))
+        f.Slider("Icons per member", S.MaxIcons, v =>
         {
-            S.MaxIcons = max;
+            S.MaxIcons = v;
             // Re-show everything; next frame re-hides past the new limit.
             if (Enabled) RestoreHiddenNodes();
-            changed = true;
-        }
+        }, 0, 5);
 
-        var left = S.IconsOnLeft;
-        if (Widgets.ToggleRow("Show icons on the left of the job icon", ref left))
+        f.Toggle("Show icons on the left of the job icon", S.IconsOnLeft, v =>
         {
-            S.IconsOnLeft = left;
-            if (!left) RestoreMovedNodes();
-            changed = true;
-        }
+            S.IconsOnLeft = v;
+            if (!v) RestoreMovedNodes();
+        });
         if (S.IconsOnLeft)
         {
-            var gap = S.LeftGap;
-            if (ImGui.SliderFloat("Gap from job icon", ref gap, -20f, 40f, "%.0f")) { S.LeftGap = gap; changed = true; }
-            var spacing = S.LeftSpacing;
-            if (ImGui.SliderFloat("Space between icons", ref spacing, -10f, 20f, "%.0f")) { S.LeftSpacing = spacing; changed = true; }
-            var nudge = S.LeftNudgeY;
-            if (ImGui.SliderFloat("Move up/down", ref nudge, -30f, 30f, "%.0f")) { S.LeftNudgeY = nudge; changed = true; }
-            var first = S.FirstRowNudgeY;
-            if (ImGui.SliderFloat("Your row (top): extra up/down", ref first, -20f, 20f, "%.1f")) { S.FirstRowNudgeY = first; changed = true; }
-            var firstX = S.FirstRowNudgeX;
-            if (ImGui.SliderFloat("Your row (top): extra left/right", ref firstX, -20f, 20f, "%.2f")) { S.FirstRowNudgeX = firstX; changed = true; }
+            f.Slider("Gap from job icon", S.LeftGap, v => S.LeftGap = v, -20f, 40f, format: "%.0f", sub: true);
+            f.Slider("Space between icons", S.LeftSpacing, v => S.LeftSpacing = v, -10f, 20f, format: "%.0f", sub: true);
+            f.Slider("Move up or down", S.LeftNudgeY, v => S.LeftNudgeY = v, -30f, 30f, format: "%.0f", sub: true);
+            f.Slider("Your row (top): extra up or down", S.FirstRowNudgeY, v => S.FirstRowNudgeY = v, -20f, 20f, format: "%.1f", sub: true);
+            f.Slider("Your row (top): extra left or right", S.FirstRowNudgeX, v => S.FirstRowNudgeX = v, -20f, 20f, format: "%.2f", sub: true);
         }
 
-        var trust = S.IncludeTrustMembers;
-        if (Widgets.ToggleRow("Also apply to Trust / Duty Support NPCs", ref trust))
+        f.Toggle("Also apply to Trust / Duty Support NPCs", S.IncludeTrustMembers, v =>
         {
-            S.IncludeTrustMembers = trust;
+            S.IncludeTrustMembers = v;
             if (Enabled) RestoreHiddenNodes();
-            changed = true;
-        }
-
-        return changed;
+        });
     }
 }

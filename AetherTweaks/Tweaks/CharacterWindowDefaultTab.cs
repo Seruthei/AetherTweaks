@@ -159,24 +159,9 @@ public sealed unsafe class CharacterWindowDefaultTab : Tweak
 
     // ------------------------------------------------------------------ settings
 
-    public override bool DrawSettings()
+    public override void DrawSettings(SettingsForm f)
     {
-        var changed = false;
-
-        var every = S.EveryTime;
-        if (Widgets.ToggleRow("Switch every time the window opens", ref every))
-        {
-            S.EveryTime = every;
-            changed = true;
-        }
-
-        var label = S.TabLabel;
-        if (ImGui.InputText("Tab name", ref label, 64))
-        {
-            S.TabLabel = label;
-            changed = true;
-        }
-        Widgets.Faint("Only change the tab name if your game isn't in English. Any tab name works, e.g. \"Profile\".");
-        return changed;
+        f.Toggle("Switch every time the window opens", S.EveryTime, v => S.EveryTime = v);
+        f.Text("Tab name", S.TabLabel, v => S.TabLabel = v, "Only change this if your game isn't in English. Any tab name works, e.g. \"Profile\".");
     }
 }

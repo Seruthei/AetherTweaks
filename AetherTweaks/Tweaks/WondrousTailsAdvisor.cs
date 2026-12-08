@@ -477,32 +477,12 @@ public sealed unsafe class WondrousTailsAdvisor : Tweak
 
     // ------------------------------------------------------------------ settings
 
-    public override bool DrawSettings()
+    public override void DrawSettings(SettingsForm f)
     {
-        var changed = false;
-
-        var scaleVal = S.Scale;
-        if (ImGui.SliderFloat("Note size", ref scaleVal, 0.5f, 2.5f, "%.2fx"))
-        {
-            S.Scale = scaleVal;
-            changed = true;
-        }
-
-        var follow = S.FollowGameScale;
-        if (Widgets.ToggleRow("Also follow the game's UI scale", ref follow))
-        {
-            S.FollowGameScale = follow;
-            changed = true;
-        }
-
-        var offset = S.Offset;
-        if (ImGui.DragFloat2("Position nudge (x, y)", ref offset, 1f, -1500f, 1500f, "%.0f"))
-        {
-            S.Offset = offset;
-            changed = true;
-        }
-
-        Widgets.Faint("Open your Wondrous Tails journal to see the note. Click \"Aim for\" on the note to pick which reward you're chasing.");
-        return changed;
+        f.Slider("Note size", S.Scale, v => S.Scale = v, 0.5f, 2.5f, format: "%.2fx");
+        f.Toggle("Also follow the game's UI scale", S.FollowGameScale, v => S.FollowGameScale = v);
+        f.Number("Move left or right", S.Offset.X, v => S.Offset = S.Offset with { X = v }, -1500f, 1500f, step: 1f);
+        f.Number("Move up or down", S.Offset.Y, v => S.Offset = S.Offset with { Y = v }, -1500f, 1500f, step: 1f);
+        f.Note("Open your Wondrous Tails journal to see the note. Click \"Aim for\" on the note to pick which reward you're chasing.");
     }
 }

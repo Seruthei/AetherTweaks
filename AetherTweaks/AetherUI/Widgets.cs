@@ -6,7 +6,8 @@ using Dalamud.Interface;
 
 namespace AetherUI;
 
-public enum ButtonKind { Primary, Secondary, Danger, Good, Ghost }
+/// <summary>Caution is a quiet red, for something destructive that hasn't been confirmed yet.</summary>
+public enum ButtonKind { Primary, Secondary, Danger, Good, Ghost, Caution }
 
 /// <summary>Text, buttons, switches and navigation. Inputs, cards and messages are in the files next to this one.</summary>
 public static partial class Widgets
@@ -74,13 +75,32 @@ public static partial class Widgets
     public static string Fit(string text, float width)
     {
         if (ImGui.CalcTextSize(text).X <= width) return text;
+        // Remembered, because a long list shortens the same names every frame.
+        var key = (text, (int)width, (int)(ImGui.GetFontSize() * 8));
+        if (Fitted.TryGetValue(key, out var done)) return done;
         int lo = 0, hi = text.Length;
         while (lo < hi)
         {
             int mid = (lo + hi + 1) / 2;
             if (ImGui.CalcTextSize(text[..mid] + "…").X <= width) lo = mid; else hi = mid - 1;
         }
-        return text[..lo].TrimEnd() + "…";
+        if (lo > 0 && char.IsHighSurrogate(text[lo - 1])) lo--; // don't cut a character in half
+        if (Fitted.Count > 3000) Fitted.Clear();
+        return Fitted[key] = text[..lo].TrimEnd() + "…";
+    }
+
+    private static readonly Dictionary<(string, int, int), string> Fitted = new();
+
+    /// <summary>
+    /// Outlines the control just drawn while it has keyboard or gamepad focus. ImGui only does this for its
+    /// own controls, and without it someone on a controller can't see where they are.
+    /// </summary>
+    private static void FocusRing(float rounding)
+    {
+        if (!ImGui.GetIO().NavVisible || !ImGui.IsItemFocused()) return;
+        float o = Theme.Px(2);
+        ImGui.GetWindowDrawList().AddRect(ImGui.GetItemRectMin() - new Vector2(o), ImGui.GetItemRectMax() + new Vector2(o),
+                                              Theme.U32(Theme.AccentHover), rounding + o, ImDrawFlags.None, Theme.Px(1.6f));
     }
 
     /// <summary>Explains the control just drawn while the mouse is over it, even if it's switched off.</summary>
@@ -126,6 +146,17 @@ public static partial class Widgets
 
     // ---------------- buttons ----------------
 
+    /// <summary>
+    /// The height to give a control that's h tall: the height of the line it continues, when that's taller.
+    /// It's then drawn in the middle of it, so a small button beside a normal one doesn't sit at the top.
+    /// </summary>
+    private static float OnLine(float h)
+    {
+        float line = ImGui.GetItemRectSize().Y;
+        bool continues = MathF.Abs(ImGui.GetCursorScreenPos().Y - ImGui.GetItemRectMin().Y) < 0.5f;
+        return continues && line > h + 0.5f && line <= ImGui.GetFrameHeight() + 1 ? line : h;
+    }
+
     private static string Display(string label)
     {
         int i = label.IndexOf("##", StringComparison.Ordinal);
@@ -149,8 +180,11 @@ public static partial class Widgets
         float w = width > 0 ? width : ButtonWidth(label, small, icon);
         var size = new Vector2(w, h);
         var pos = ImGui.GetCursorScreenPos();
+        float line = OnLine(h);
+        pos.Y += MathF.Round((line - h) * 0.5f);
 
-        bool clicked = ImGui.InvisibleButton(label, size) && enabled;
+        bool clicked = ImGui.InvisibleButton(label, new Vector2(w, line)) && enabled;
+        FocusRing(Math.Min(Theme.ControlRounding, h * 0.5f));
         bool hovered = enabled && ImGui.IsItemHovered();
         bool held = enabled && ImGui.IsItemActive();
         if (hovered) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
@@ -177,13 +211,16 @@ public static partial class Widgets
                 ButtonKind.Danger => (Theme.Mix(Theme.Alpha(Theme.Danger, 0.85f), Theme.Mix(Theme.Danger, Theme.White, 0.1f), t), Theme.White),
                 ButtonKind.Good => (Theme.Alpha(Theme.Good, held ? 0.4f : 0.18f + 0.14f * t), Theme.Good),
                 ButtonKind.Ghost => (Theme.Alpha(Theme.FrameHover, held ? 1f : 0.7f * t), Theme.Mix(Theme.TextMuted, Theme.Text, t)),
-                _ => (held ? Theme.Frame : Theme.Mix(Theme.Frame, Theme.FrameHover, t), Theme.Text),
+                ButtonKind.Caution => (Theme.Alpha(Theme.Red, 0.09f + 0.11f * t), Theme.Mix(Theme.Red, Theme.White, 0.2f + 0.2f * t)),
+                _ => (Theme.Mix(Theme.Frame, Theme.FrameHover, t), Theme.Text),
             };
             dl.AddRectFilled(pos, pos + size, Theme.U32(bg), r);
         }
+        // Pressing it darkens it and nudges the text down, so a click feels like one.
+        if (held && kind != ButtonKind.Ghost) dl.AddRectFilled(pos, pos + size, Theme.U32(new Vector4(0, 0, 0, 0.16f)), r);
 
         float iconW = icon != FontAwesomeIcon.None ? lh + (text.Length > 0 ? Theme.Px(5) : 0) : 0;
-        var at = pos + new Vector2((w - ts.X - iconW) * 0.5f, (h - ts.Y) * 0.5f);
+        var at = pos + new Vector2((w - ts.X - iconW) * 0.5f, (h - ts.Y) * 0.5f + (held ? Theme.Px(1) : 0));
         if (iconW > 0) Fonts.Icon(dl, icon, at + new Vector2(lh * 0.5f), fg, 0.85f);
         dl.AddText(new Vector2(MathF.Round(at.X + iconW), MathF.Round(at.Y)), Theme.U32(fg), text);
         return clicked;
@@ -198,13 +235,14 @@ public static partial class Widgets
     /// For things that can't be undone: the first click asks, a second one within 3 seconds does it.
     /// Returns true on the second.
     /// </summary>
-    public static bool ConfirmButton(string label, string question = "Click again to confirm", ButtonKind kind = ButtonKind.Ghost, bool small = false, bool enabled = true)
+    public static bool ConfirmButton(string label, string question = "Click again to confirm", ButtonKind kind = ButtonKind.Caution, bool small = false, bool enabled = true)
     {
         uint key = ImGui.GetID(label);
         bool asking = armed == key && ImGui.GetTime() < armedUntil;
         // Same width for both, so nothing moves under the mouse.
         float w = Math.Max(ButtonWidth(label, small), ButtonWidth(question, small));
-        if (!Button((asking ? question : Display(label)) + "##" + label, asking ? ButtonKind.Danger : kind, w, small, enabled)) return false;
+        // "###": the same control whichever text it shows, so it keeps focus and its place in the animation.
+        if (!Button((asking ? question : Display(label)) + "###" + label, asking ? ButtonKind.Danger : kind, w, small, enabled)) return false;
         if (asking) { armed = 0; return true; }
         (armed, armedUntil) = (key, ImGui.GetTime() + 3);
         return false;
@@ -219,7 +257,10 @@ public static partial class Widgets
         if (size <= 0) size = IconSize;
         var dl = ImGui.GetWindowDrawList();
         var pos = ImGui.GetCursorScreenPos();
-        var clicked = ImGui.InvisibleButton(id, new Vector2(size, size));
+        float line = OnLine(size);
+        pos.Y += MathF.Round((line - size) * 0.5f);
+        var clicked = ImGui.InvisibleButton(id, new Vector2(size, line));
+        FocusRing(Theme.Px(6));
         var hovered = ImGui.IsItemHovered();
         if (hovered) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
         float t = Anim.To(ImGuiP.GetItemID(), hovered);
@@ -235,7 +276,10 @@ public static partial class Widgets
         var text = Display(label);
         var pos = ImGui.GetCursorScreenPos();
         var size = ImGui.CalcTextSize(text);
-        bool clicked = ImGui.InvisibleButton(label, size);
+        float line = OnLine(size.Y);
+        pos.Y += MathF.Round((line - size.Y) * 0.5f);
+        bool clicked = ImGui.InvisibleButton(label, new Vector2(size.X, line));
+        FocusRing(Theme.Px(3));
         bool hovered = ImGui.IsItemHovered();
         var col = Theme.U32(hovered ? Theme.AccentHover : Theme.Accent);
         var dl = ImGui.GetWindowDrawList();
@@ -252,6 +296,7 @@ public static partial class Widgets
     {
         var pos = ImGui.GetCursorScreenPos();
         bool clicked = ImGui.InvisibleButton(id, new Vector2(size, size));
+        FocusRing(size * 0.5f);
         bool hovered = ImGui.IsItemHovered();
         if (hovered) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
         float t = Anim.To(ImGuiP.GetItemID(), hovered);
@@ -296,6 +341,7 @@ public static partial class Widgets
         float w = ToggleWidth, full = ImGui.GetFrameHeight(), h = full * 0.8f;
 
         var clicked = ImGui.InvisibleButton(id, new Vector2(w, full));
+        FocusRing(full * 0.5f);
         if (clicked) value = !value;
         bool hovered = ImGui.IsItemHovered();
         if (hovered) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
@@ -355,6 +401,7 @@ public static partial class Widgets
         float lh = ImGui.GetTextLineHeight(), h = ImGui.GetFrameHeight();
         var pos = ImGui.GetCursorScreenPos();
         bool clicked = ImGui.InvisibleButton(label, new Vector2(lh + (text.Length > 0 ? Theme.Px(8) + ImGui.CalcTextSize(text).X : 0), h));
+        FocusRing(Theme.Px(4));
         if (clicked) value = !value;
         pos.Y += (h - lh) * 0.5f;
         CheckMark(pos, lh, value, ImGui.IsItemHovered());
@@ -368,6 +415,7 @@ public static partial class Widgets
     /// </summary>
     public static bool Segmented(string id, ref int selected, IReadOnlyList<string> options, float width = 0, Func<int, bool>? usable = null)
     {
+        if (options.Count == 0) return false;
         float h = ImGui.GetFrameHeight(), pad = Theme.Px(3), cell = 0;
         foreach (var o in options) cell = Math.Max(cell, ImGui.CalcTextSize(o).X + Theme.Px(26));
         if (width > 0) cell = (width - pad * 2) / options.Count;
@@ -389,6 +437,7 @@ public static partial class Widgets
             var p = pos + new Vector2(pad + cell * i, 0);
             ImGui.SetCursorScreenPos(p);
             if (ImGui.InvisibleButton($"##{i}", new Vector2(cell, h)) && can && i != selected) { selected = i; changed = true; }
+            FocusRing(Theme.ControlRounding);
             bool hovered = can && ImGui.IsItemHovered();
             if (hovered) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
             var text = Fit(options[i], cell - Theme.Px(8));
@@ -416,6 +465,7 @@ public static partial class Widgets
         var size = new Vector2(width, ImGui.GetFrameHeight() + Theme.Px(4));
 
         var clicked = ImGui.InvisibleButton($"##nav_{label}", size);
+        FocusRing(Theme.ControlRounding);
         var hovered = ImGui.IsItemHovered();
         if (hovered) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
         uint id = ImGuiP.GetItemID();

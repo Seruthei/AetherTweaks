@@ -19,6 +19,19 @@ public static partial class Widgets
         pageRight = 0;
     }
 
+    /// <summary>Close the cards a page left open when it failed, so the rest of the window still draws.</summary>
+    internal static void Recover()
+    {
+        if (CardStack.Count == 0) return;
+        while (CardStack.Count > 0)
+        {
+            CardStack.Pop();
+            ImGui.Unindent(Theme.CardPadding);
+            ImGui.EndGroup();
+        }
+        ImGui.GetWindowDrawList().ChannelsMerge();
+    }
+
     /// <summary>
     /// Start a rounded panel of the given width. Pair with EndCard(). Accent adds a colored bar on the left, for
     /// something that needs attention. Cards can't be put inside cards.
@@ -74,7 +87,14 @@ public static partial class Widgets
     /// <summary>The background of a card, for rows that work out their own size.</summary>
     public static void Panel(ImDrawListPtr dl, Vector2 min, Vector2 max, Vector4? accent = null, bool hovered = false, bool highlighted = false)
     {
+        // A soft shadow underneath and a lighter top edge lift it off the page.
+        for (int i = 3; i >= 1; i--)
+        {
+            var grow = new Vector2(Theme.Px(i));
+            dl.AddRectFilled(min - grow + Theme.Px(0, i + 1), max + grow + Theme.Px(0, i + 1), Theme.U32(new Vector4(0, 0, 0, 0.07f)), Theme.Rounding + grow.X);
+        }
         dl.AddRectFilled(min, max, Theme.U32(hovered ? Theme.CardHover : Theme.Card), Theme.Rounding);
+        dl.AddLine(new Vector2(min.X + Theme.Rounding, min.Y + 1), new Vector2(max.X - Theme.Rounding, min.Y + 1), Theme.U32(Theme.Alpha(Theme.White, 0.045f)), 1f);
         if (accent is { } a)
         {
             Paint.Gradient(dl, min, max, Theme.Alpha(a, 0.11f), Theme.Alpha(a, 0.02f), Theme.Rounding);
@@ -123,6 +143,7 @@ public static partial class Widgets
         using (Fonts.Push(TextSize.Section, title)) { h = ImGui.GetTextLineHeight(); titleW = ImGui.CalcTextSize(title).X; }
 
         bool clicked = ImGui.InvisibleButton($"##fold_{title}", new Vector2(CardInnerWidth, h));
+        FocusRing(Theme.Px(4));
         bool hovered = ImGui.IsItemHovered() && !force;
         if (hovered) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
         if (clicked && !force) Folds[id] = open = !open;
@@ -267,6 +288,7 @@ public static class Toasts
     }
 
     private static readonly List<Toast> Items = new();
+    private static int renderedAt = -1;
 
     /// <summary>Say that something happened. With a button, such as "Undo", it stays up a little longer.</summary>
     public static void Show(string text, Vector4? color = null, string? button = null, Action? click = null)
@@ -278,7 +300,9 @@ public static class Toasts
     /// <summary>Draws them in the bottom right corner of the current window. AppWindow does this.</summary>
     internal static void Render()
     {
-        if (Items.Count == 0) return;
+        // Once a frame: with two windows open, the first one drawn shows them.
+        if (Items.Count == 0 || renderedAt == ImGui.GetFrameCount()) return;
+        renderedAt = ImGui.GetFrameCount();
         var corner = ImGui.GetWindowPos() + ImGui.GetWindowSize() - Theme.Px(18, 16);
         for (int i = Items.Count - 1; i >= 0; i--)
         {

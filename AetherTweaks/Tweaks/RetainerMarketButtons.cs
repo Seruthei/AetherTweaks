@@ -260,60 +260,45 @@ public sealed unsafe class RetainerMarketButtons : Tweak
             Services.Chat.Print($"[AetherTweaks] Unknown command \"{cmd}\". Check /xlhelp for the exact name.");
     }
 
-    public override bool DrawSettings()
+    public override void DrawSettings(SettingsForm f)
     {
-        var changed = false;
-        int? remove = null;
-
-        for (var i = 0; i < S.Buttons.Count; i++)
+        f.Custom("buttons label command add remove", () =>
         {
-            var b = S.Buttons[i];
-            ImGui.PushID(i);
+            var changed = false;
+            int? remove = null;
 
-            var label = b.Label;
-            ImGui.SetNextItemWidth(140);
-            if (ImGui.InputText("##label", ref label, 40)) { b.Label = label; changed = true; }
-            ImGui.SameLine();
+            for (var i = 0; i < S.Buttons.Count; i++)
+            {
+                var b = S.Buttons[i];
+                ImGui.PushID(i);
 
-            var cmd = b.Command;
-            ImGui.SetNextItemWidth(200);
-            if (ImGui.InputTextWithHint("##cmd", "/command args", ref cmd, 128)) { b.Command = cmd; changed = true; }
-            ImGui.SameLine();
-            if (Widgets.Button("Remove", ButtonKind.Ghost)) remove = i;
+                var label = b.Label;
+                if (Widgets.TextBox("##label", ref label, "Label", Theme.Px(140), 40)) { b.Label = label; changed = true; }
+                ImGui.SameLine();
 
-            ImGui.PopID();
-        }
+                var cmd = b.Command;
+                if (Widgets.TextBox("##cmd", ref cmd, "/command args", Theme.Px(200), 128)) { b.Command = cmd; changed = true; }
+                ImGui.SameLine();
+                if (Widgets.Button("Remove", ButtonKind.Ghost)) remove = i;
 
-        if (remove is { } r) { S.Buttons.RemoveAt(r); changed = true; }
+                ImGui.PopID();
+            }
 
-        if (Widgets.Button("Add button", icon: Dalamud.Interface.FontAwesomeIcon.Plus))
-        {
-            S.Buttons.Add(new ButtonDef { Label = "New button" });
-            changed = true;
-        }
+            if (remove is { } r) { S.Buttons.RemoveAt(r); changed = true; }
 
-        var scaleVal = S.Scale;
-        if (ImGui.SliderFloat("Button size", ref scaleVal, 0.5f, 2.5f, "%.2fx"))
-        {
-            S.Scale = scaleVal;
-            changed = true;
-        }
+            if (Widgets.Button("Add button", icon: Dalamud.Interface.FontAwesomeIcon.Plus))
+            {
+                S.Buttons.Add(new ButtonDef { Label = "New button" });
+                changed = true;
+            }
+            Widgets.Space(2);
+            return changed;
+        });
 
-        var follow = S.FollowGameScale;
-        if (Widgets.ToggleRow("Also follow the game's UI scale", ref follow))
-        {
-            S.FollowGameScale = follow;
-            changed = true;
-        }
-
-        var offset = S.Offset;
-        if (ImGui.DragFloat2("Position nudge (x, y)", ref offset, 1f, -800f, 800f, "%.0f"))
-        {
-            S.Offset = offset;
-            changed = true;
-        }
-
-        Widgets.Faint("Find a plugin's commands by typing /xlhelp in chat. Buttons show while your retainer's Markets window is open.");
-        return changed;
+        f.Slider("Button size", S.Scale, v => S.Scale = v, 0.5f, 2.5f, format: "%.2fx");
+        f.Toggle("Also follow the game's UI scale", S.FollowGameScale, v => S.FollowGameScale = v);
+        f.Number("Move left or right", S.Offset.X, v => S.Offset = S.Offset with { X = v }, -800f, 800f, step: 1f);
+        f.Number("Move up or down", S.Offset.Y, v => S.Offset = S.Offset with { Y = v }, -800f, 800f, step: 1f);
+        f.Note("Find a plugin's commands by typing /xlhelp in chat. Buttons show while your retainer's Markets window is open.");
     }
 }

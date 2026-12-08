@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.ExceptionServices;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using Dalamud.Interface.Windowing;
@@ -29,6 +30,7 @@ public abstract class AppWindow : Window
     private float pageAlpha = 1;
     private bool compact;
     private bool firstNav;
+    private Exception? failed;
 
     protected AppWindow(string title, string id, Vector2 size, Vector2 smallest) : base($"{title}###{id}", Chrome)
     {
@@ -62,6 +64,22 @@ public abstract class AppWindow : Window
     {
         var (text, color) = Status;
         if (text.Length == 0) return;
+        // A dot in the status color, when it says more than "nothing going on". It pulses while something runs.
+        if (color != Theme.TextMuted && color != Theme.TextFaint)
+        {
+            float lh = ImGui.GetTextLineHeight(), r = Theme.Px(3.5f);
+            var c = ImGui.GetCursorScreenPos() + new Vector2(r + Theme.Px(1), lh * 0.5f);
+            var dl = ImGui.GetWindowDrawList();
+            if (Progress != null)
+            {
+                float beat = (float)(ImGui.GetTime() * 0.7 % 1);
+                dl.AddCircleFilled(c, r + Theme.Px(5) * beat, Theme.U32(Theme.Alpha(color, 0.35f * (1 - beat))), 20);
+            }
+            dl.AddCircleFilled(c, r, Theme.U32(color), 16);
+            ImGui.Dummy(new Vector2(r * 2 + Theme.Px(3), lh));
+            ImGui.SameLine(0, Theme.Px(5));
+            width -= r * 2 + Theme.Px(8);
+        }
         var shown = Widgets.Fit(text, width);
         Widgets.Colored(shown, color);
         if (shown != text) Widgets.Tip(text);
@@ -219,29 +237,47 @@ public abstract class AppWindow : Window
         {
             pageAlpha = shownPage == null ? 1 : 0.25f;
             shownPage = key;
+            failed = null;
         }
         pageAlpha = Math.Min(1, pageAlpha + ImGui.GetIO().DeltaTime * 7);
 
+        Exception? thrown = null;
         if (ImGui.BeginChild("##content", Vector2.Zero, false, PageFlags))
         {
             if (turned) ImGui.SetScrollY(scrolls.GetValueOrDefault(key));
             else scrolls[key] = ImGui.GetScrollY();
-            BeforePage();
+            try { if (failed == null) BeforePage(); }
+            catch (Exception e) { (failed, thrown) = (e, e); }
             float margin = Theme.Px(20);
             ImGui.SetCursorPos(new Vector2(margin, Theme.Px(16)));
             float width = ImGui.GetContentRegionAvail().X - margin;
             Widgets.SetPage(ImGui.GetCursorScreenPos().X + width);
             ImGui.PushStyleVar(ImGuiStyleVar.Alpha, ImGui.GetStyle().Alpha * pageAlpha);
             ImGui.BeginGroup();
-            try { DrawPage(width); }
-            finally
+            try
             {
-                Widgets.Space(12);
-                ImGui.EndGroup();
-                ImGui.PopStyleVar();
+                if (failed is { } error)
+                {
+                    if (Widgets.Callout(width, Theme.Red, "This page ran into a problem",
+                                        $"{error.GetType().Name}: {error.Message}\nThe details are in the Dalamud log (/xllog).", "Try again"))
+                        failed = null;
+                }
+                else DrawPage(width);
             }
+            catch (Exception e)
+            {
+                // Close what the page left open and show a message from the next frame on, so one mistake
+                // in a page is one line in the log instead of a broken window and an error every frame.
+                Widgets.Recover();
+                (failed, thrown) = (e, e);
+            }
+            Widgets.Space(12);
+            ImGui.EndGroup();
+            ImGui.PopStyleVar();
         }
         ImGui.EndChild();
+        // Thrown again once everything is closed, so Dalamud logs it as it would have.
+        if (thrown != null) ExceptionDispatchInfo.Capture(thrown).Throw();
     }
 
     // ------------------------------------------------------------------ sidebar entries

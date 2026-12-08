@@ -221,48 +221,50 @@ public sealed unsafe class MoveToBag : Tweak
     private int capturing = -1;
     private int captureFrame;
 
-    public override bool DrawSettings()
+    public override void DrawSettings(SettingsForm f)
     {
-        var changed = false;
-
-        // Leaving the settings cancels a half-finished "press a key".
-        var frame = ImGui.GetFrameCount();
-        if (capturing >= 0 && frame - captureFrame > 1) capturing = -1;
-        captureFrame = frame;
-
-        if (S.Keys.Length != BagCount)
+        f.Custom("bag hotkeys", () =>
         {
-            var keys = new Hotkey[BagCount];
-            for (var i = 0; i < BagCount; i++) keys[i] = i < S.Keys.Length ? S.Keys[i] : new Hotkey();
-            S.Keys = keys;
-            changed = true;
-        }
+            var changed = false;
 
-        if (capturing >= 0) changed |= Capture();
+            // Leaving the settings cancels a half-finished "press a key".
+            var frame = ImGui.GetFrameCount();
+            if (capturing >= 0 && frame - captureFrame > 1) capturing = -1;
+            captureFrame = frame;
 
-        var width = ImGui.CalcTextSize("Press a key (Esc to cancel)").X + 24;
-        for (var i = 0; i < BagCount; i++)
-        {
-            ImGui.PushID(i);
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextUnformatted($"Bag {i + 1}");
-            ImGui.SameLine();
-            if (Widgets.Button((capturing == i ? "Press a key (Esc to cancel)" : Describe(S.Keys[i])) + "###key", capturing == i ? ButtonKind.Primary : ButtonKind.Secondary, width))
-                capturing = capturing == i ? -1 : i;
-            if (S.Keys[i].Key != 0 && capturing != i)
+            if (S.Keys.Length != BagCount)
             {
-                ImGui.SameLine();
-                if (Widgets.Button("Clear", ButtonKind.Ghost))
-                {
-                    S.Keys[i] = new Hotkey();
-                    changed = true;
-                }
+                var keys = new Hotkey[BagCount];
+                for (var i = 0; i < BagCount; i++) keys[i] = i < S.Keys.Length ? S.Keys[i] : new Hotkey();
+                S.Keys = keys;
+                changed = true;
             }
-            ImGui.PopID();
-        }
 
-        Widgets.Faint("Click a hotkey, then press the new one, with Ctrl, Shift or Alt held if you want. The item goes to the first free square in that bag. While you're hovering an item, the hotkey won't also trigger your hotbar.");
-        return changed;
+            if (capturing >= 0) changed |= Capture();
+
+            var width = ImGui.CalcTextSize("Press a key (Esc to cancel)").X + Theme.Px(24);
+            for (var i = 0; i < BagCount; i++)
+            {
+                ImGui.PushID(i);
+                ImGui.AlignTextToFramePadding();
+                ImGui.TextUnformatted($"Bag {i + 1}");
+                ImGui.SameLine();
+                if (Widgets.Button((capturing == i ? "Press a key (Esc to cancel)" : Describe(S.Keys[i])) + "###key", capturing == i ? ButtonKind.Primary : ButtonKind.Secondary, width))
+                    capturing = capturing == i ? -1 : i;
+                if (S.Keys[i].Key != 0 && capturing != i)
+                {
+                    ImGui.SameLine();
+                    if (Widgets.Button("Clear", ButtonKind.Ghost))
+                    {
+                        S.Keys[i] = new Hotkey();
+                        changed = true;
+                    }
+                }
+                ImGui.PopID();
+            }
+            return changed;
+        });
+        f.Note("Click a hotkey, then press the new one, with Ctrl, Shift or Alt held if you want. The item goes to the first free square in that bag. While you're hovering an item, the hotkey won't also trigger your hotbar.");
     }
 
     private bool Capture()

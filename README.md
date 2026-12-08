@@ -71,7 +71,8 @@ Dalamud reloads the plugin automatically when you rebuild.
 1. Create `Tweaks/MyNewTweak.cs` with a class that inherits `Tweak` (it's found automatically).
 2. Fill in `Key`, `Name`, `Description`, `Category`, `OnEnable`, `OnDisable`.
 3. For options: set `HasSettings => true`, override `DrawSettings`, add a nested `Settings` class and a
-   property for it in `Configuration.cs`. Use `Widgets.ToggleRow` for on/off options so they match the UI.
+   property for it in `Configuration.cs`. List the options with the form it gives you (`f.Toggle`, `f.Slider`,
+   `f.Number`, `f.Text`...), so they match the UI and save themselves.
 4. If it needs a Dalamud service that isn't in `Services.cs`, add a `[PluginService]` property there.
 
 A lesson learned the hard way: never write through a game UI pointer you saved earlier (on disable,

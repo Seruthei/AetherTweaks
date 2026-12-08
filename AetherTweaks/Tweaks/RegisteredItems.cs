@@ -307,26 +307,19 @@ public sealed unsafe class RegisteredItems : Tweak
 
     // ------------------------------------------------------------------ settings
 
-    public override bool DrawSettings()
+    public override void DrawSettings(SettingsForm f)
     {
-        var changed = false;
-        var inv = S.MarkInventory;
-        if (Widgets.ToggleRow("Mark items in my bags and retainers", ref inv)) { S.MarkInventory = inv; changed = true; }
-        var shop = S.ColourShopNames;
-        if (Widgets.ToggleRow("Colour item names in shops", ref shop))
+        f.Toggle("Mark items in my bags and retainers", S.MarkInventory, v => S.MarkInventory = v);
+        f.Toggle("Colour item names in shops", S.ColourShopNames, v =>
         {
-            S.ColourShopNames = shop;
-            if (!shop) RestoreAll();
-            changed = true;
-        }
-        var reg = S.ShowRegistered;
-        if (Widgets.ToggleRow("Also show things I already have (green)", ref reg))
+            S.ColourShopNames = v;
+            if (!v) RestoreAll();
+        });
+        f.Toggle("Also show things I already have (green)", S.ShowRegistered, v =>
         {
-            S.ShowRegistered = reg;
-            if (!reg) RestoreAll();
-            changed = true;
-        }
-        Widgets.Faint("Gear keeps the BiS marks in the same corner; registerables aren't gear, so the two don't clash.");
-        return changed;
+            S.ShowRegistered = v;
+            if (!v) RestoreAll();
+        });
+        f.Note("Gear keeps the BiS marks in the same corner; registerables aren't gear, so the two don't clash.");
     }
 }

@@ -537,51 +537,34 @@ public sealed unsafe class HideOwnRetainerListings : Tweak
         if (changed) Config.Save();
     }
 
-    public override bool DrawSettings()
+    public override void DrawSettings(SettingsForm f)
     {
-        var changed = false;
-
         if (S.KnownRetainers.Count == 0)
-        {
-            ImGui.PushStyleColor(ImGuiCol.Text, Theme.Accent);
-            ImGui.TextWrapped("No retainers learned yet. Open a summoning bell and this will fill in.");
-            ImGui.PopStyleColor();
-        }
+            f.Note("No retainers learned yet. Open a summoning bell and this will fill in.", Theme.Accent);
         else
         {
-            Widgets.Muted($"Hiding listings from: {string.Join(", ", S.KnownRetainers.Values.Where(n => n.Length > 0).OrderBy(n => n))}");
-            if (Widgets.ConfirmButton("Forget learned retainers"))
+            f.Note($"Hiding listings from: {string.Join(", ", S.KnownRetainers.Values.Where(n => n.Length > 0).OrderBy(n => n))}", Theme.TextMuted);
+            f.Custom("forget learned retainers", () =>
             {
+                if (!Widgets.ConfirmButton("Forget learned retainers")) return false;
                 S.KnownRetainers.Clear();
-                changed = true;
-            }
+                return true;
+            });
         }
 
-        var log = S.LogHidden;
-        if (Widgets.ToggleRow("Print to chat when listings are hidden", ref log))
+        f.Toggle("Print to chat when listings are hidden", S.LogHidden, v => S.LogHidden = v);
+
+        if (S.LayoutKnown) f.Note("Market board page layout: learned.");
+        else f.Note("Still learning: open Compare Prices on any item with 2+ listings, then open it again.", Theme.Accent);
+
+        f.Custom("diagnostics result rows relearn layout", () =>
         {
-            S.LogHidden = log;
-            changed = true;
-        }
-
-        if (S.LayoutKnown)
-            Widgets.Faint("Market board page layout: learned.");
-        else
-        {
-            ImGui.PushStyleColor(ImGuiCol.Text, Theme.Accent);
-            ImGui.TextWrapped("Still learning: open Compare Prices on any item with 2+ listings, then open it again.");
-            ImGui.PopStyleColor();
-        }
-
-        if (Widgets.Button("Print diagnostics to chat"))
-            PrintDiagnostics();
-        ImGui.SameLine();
-        if (Widgets.Button("Print result rows"))
-            PrintRowTexts();
-        ImGui.SameLine();
-        if (Widgets.Button("Relearn layout"))
-            ResetLayout();
-
-        return changed;
+            if (Widgets.Button("Print diagnostics to chat")) PrintDiagnostics();
+            ImGui.SameLine();
+            if (Widgets.Button("Print result rows")) PrintRowTexts();
+            ImGui.SameLine();
+            if (Widgets.Button("Relearn layout")) ResetLayout();
+            return false;
+        });
     }
 }

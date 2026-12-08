@@ -171,41 +171,12 @@ public sealed unsafe class DesynthTooltipHighlight : Tweak
         return result;
     }
 
-    public override bool DrawSettings()
+    public override void DrawSettings(SettingsForm f)
     {
-        var changed = false;
-
-        var range = S.Range;
-        if (ImGui.SliderInt("XP range above item level", ref range, 0, 100))
-        {
-            S.Range = range;
-            changed = true;
-        }
-
-        var gain = S.GainColor;
-        if (ImGui.InputInt("Colour when it gives XP", ref gain))
-        {
-            S.GainColor = Math.Clamp(gain, 1, 1000);
-            changed = true;
-        }
-
-        var noGain = S.ColorNoGain;
-        if (Widgets.ToggleRow("Also colour when it gives no XP", ref noGain))
-        {
-            S.ColorNoGain = noGain;
-            changed = true;
-        }
-        if (S.ColorNoGain)
-        {
-            var c = S.NoGainColor;
-            if (ImGui.InputInt("Colour when it gives no XP", ref c))
-            {
-                S.NoGainColor = Math.Clamp(c, 1, 1000);
-                changed = true;
-            }
-        }
-
-        Widgets.Faint("Colours are game UI colour numbers (17 = red, 45 = green by default). Hover an item to preview.");
-        return changed;
+        f.Slider("XP range above item level", S.Range, v => S.Range = v, 0, 100);
+        f.Number("Colour when it gives XP", S.GainColor, v => S.GainColor = v, 1, 1000);
+        f.Toggle("Also colour when it gives no XP", S.ColorNoGain, v => S.ColorNoGain = v);
+        if (S.ColorNoGain) f.Number("Colour when it gives no XP", S.NoGainColor, v => S.NoGainColor = v, 1, 1000, sub: true);
+        f.Note("Colours are game UI colour numbers (17 = red, 45 = green by default). Hover an item to preview.");
     }
 }

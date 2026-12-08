@@ -28,8 +28,8 @@ public abstract class Tweak : IDisposable
     /// <summary>Undo everything OnEnable did and restore anything you changed.</summary>
     protected abstract void OnDisable();
 
-    /// <summary>Draw this tweak's options. Return true if a setting changed, so it gets saved.</summary>
-    public virtual bool DrawSettings() => false;
+    /// <summary>List this tweak's options as rows of the form. Changes made through it are saved for you.</summary>
+    public virtual void DrawSettings(SettingsForm f) { }
 
     public virtual bool HasSettings => false;
 

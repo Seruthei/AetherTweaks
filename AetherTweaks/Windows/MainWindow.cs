@@ -19,6 +19,7 @@ public sealed class MainWindow : AppWindow
     private readonly TweakManager manager;
     private readonly ChecklistView checklists;
     private readonly CompletionView completion;
+    private readonly SettingsForm tweakForm = new();
     private string selectedCategory = AllCategory;
     private string search = string.Empty;
 
@@ -211,10 +212,10 @@ public sealed class MainWindow : AppWindow
             Widgets.Divider();
             if (Widgets.Fold("Settings", openAtFirst: false))
             {
-                ImGui.PushItemWidth(Math.Min(Theme.Px(260), Widgets.CardInnerWidth));
-                if (tweak.DrawSettings())
+                tweakForm.BeginRows();
+                tweak.DrawSettings(tweakForm);
+                if (tweakForm.End())
                     manager.Config.Save();
-                ImGui.PopItemWidth();
             }
         }
 

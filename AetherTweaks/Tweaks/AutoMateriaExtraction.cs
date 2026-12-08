@@ -260,25 +260,10 @@ public sealed unsafe class AutoMateriaExtraction : Tweak
 
     // ------------------------------------------------------------------ settings
 
-    public override bool DrawSettings()
+    public override void DrawSettings(SettingsForm f)
     {
-        var changed = false;
-
-        var delay = S.StartDelaySeconds;
-        if (ImGui.SliderFloat("Wait after combat/duty (s)", ref delay, 0f, 10f, "%.1f"))
-        {
-            S.StartDelaySeconds = delay;
-            changed = true;
-        }
-
-        var announce = S.AnnounceInChat;
-        if (Widgets.ToggleRow("Print to chat after extracting", ref announce))
-        {
-            S.AnnounceInChat = announce;
-            changed = true;
-        }
-
-        Widgets.Faint("Only equipped gear gains spiritbond, so only equipped gear is checked. Needs a free inventory slot.");
-        return changed;
+        f.Slider("Wait after combat or a duty", S.StartDelaySeconds, v => S.StartDelaySeconds = v, 0f, 10f, format: "%.1f s");
+        f.Toggle("Print to chat after extracting", S.AnnounceInChat, v => S.AnnounceInChat = v);
+        f.Note("Only equipped gear gains spiritbond, so only equipped gear is checked. Needs a free inventory slot.");
     }
 }

@@ -245,7 +245,7 @@ public sealed partial class BisChecker
             ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
             dl.AddRectFilled(pos, pos + size, Theme.U32(Theme.FrameHover), 4);
         }
-        if (hovered && row.Blocked != null) ImGui.SetTooltip(row.Blocked);
+        if (hovered && row.Blocked != null) Widgets.Tooltip(row.Blocked);
 
         var colour = UiColour((uint)Math.Clamp(row.Colour, 1, 1000));
         if (row.Blocked != null) colour.W = 0.45f;

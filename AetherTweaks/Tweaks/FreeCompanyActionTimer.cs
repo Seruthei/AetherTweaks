@@ -635,52 +635,28 @@ public sealed unsafe class FreeCompanyActionTimer : Tweak
 
     // ------------------------------------------------------------------ settings
 
-    public override bool DrawSettings()
+    public override void DrawSettings(SettingsForm f)
     {
-        var changed = false;
         var now = DateTime.UtcNow;
-
         if (S.Actions.Count == 0)
-        {
-            ImGui.PushStyleColor(ImGuiCol.Text, Theme.Accent);
-            ImGui.TextWrapped("No FC actions known yet. Open the Free Company window, go to Actions, and it'll learn the times.");
-            ImGui.PopStyleColor();
-        }
+            f.Note("No FC actions known yet. Open the Free Company window, go to Actions, and it'll learn the times.", Theme.Accent);
         else
-        {
             foreach (var (name, k) in S.Actions.OrderBy(kv => kv.Key))
-                Widgets.Muted($"{name}: {FormatRemaining(k, now) ?? "expired"} left");
-        }
+                f.Note($"{name}: {FormatRemaining(k, now) ?? "expired"} left", Theme.TextMuted);
 
-        var colour = S.TimerColor;
-        if (ImGui.InputInt("Timer colour (game UI colour no.)", ref colour))
+        f.Number("Timer colour", S.TimerColor, v => S.TimerColor = v, 1, 1000, "A game UI colour number.");
+        f.Toggle("Show the time under the buff icon too", S.ShowUnderIcon, v =>
         {
-            S.TimerColor = Math.Clamp(colour, 1, 1000);
-            changed = true;
-        }
-
-        var under = S.ShowUnderIcon;
-        if (Widgets.ToggleRow("Show the time under the buff icon too", ref under))
+            S.ShowUnderIcon = v;
+            if (!v) RestoreIconTimers();
+        });
+        f.Toggle("Debug: print what it sees to chat", S.Debug, v => S.Debug = v);
+        f.Custom("forget learned times", () =>
         {
-            S.ShowUnderIcon = under;
-            if (!under) RestoreIconTimers();
-            changed = true;
-        }
-
-        var dbg = S.Debug;
-        if (Widgets.ToggleRow("Debug: print what it sees to chat", ref dbg))
-        {
-            S.Debug = dbg;
-            changed = true;
-        }
-
-        if (Widgets.ConfirmButton("Forget learned times"))
-        {
+            if (!Widgets.ConfirmButton("Forget learned times")) return false;
             S.Actions.Clear();
-            changed = true;
-        }
-
-        Widgets.Faint("\"~\" means estimated: the FC window only shows whole hours. Each time you open its Actions page, the estimate gets tighter.");
-        return changed;
+            return true;
+        });
+        f.Note("\"~\" means estimated: the FC window only shows whole hours. Each time you open its Actions page, the estimate gets tighter.");
     }
 }

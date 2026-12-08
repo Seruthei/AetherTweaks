@@ -198,16 +198,9 @@ public sealed unsafe class SplitIntoSingles : Tweak
 
     // ------------------------------------------------------------------ settings
 
-    public override bool DrawSettings()
+    public override void DrawSettings(SettingsForm f)
     {
-        var changed = false;
-        var delay = S.DelayMs;
-        if (ImGui.SliderInt("Pause between splits (ms)", ref delay, 0, 1000))
-        {
-            S.DelayMs = delay;
-            changed = true;
-        }
-        Widgets.Faint("Each split also waits for the game to confirm the last one. It stops by itself when the stack is down to 1, the item moves, or you run out of space.");
-        return changed;
+        f.Slider("Pause between splits", S.DelayMs, v => S.DelayMs = v, 0, 1000, format: "%d ms");
+        f.Note("Each split also waits for the game to confirm the last one. It stops by itself when the stack is down to 1, the item moves, or you run out of space.");
     }
 }

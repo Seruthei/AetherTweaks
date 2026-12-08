@@ -91,6 +91,21 @@ public static class Theme
         Color(ImGuiCol.HeaderHovered, FrameHover);
         Color(ImGuiCol.HeaderActive, AccentSoft);
         Color(ImGuiCol.Separator, Border);
+        Color(ImGuiCol.SeparatorHovered, Accent);
+        Color(ImGuiCol.SeparatorActive, AccentHover);
+        // For the plain ImGui pieces a plugin may still use: tabs, title bars, graphs, drag and drop.
+        Color(ImGuiCol.Tab, Frame);
+        Color(ImGuiCol.TabHovered, FrameHover);
+        Color(ImGuiCol.TabActive, Alpha(Accent, 0.45f));
+        Color(ImGuiCol.TitleBg, Sidebar);
+        Color(ImGuiCol.TitleBgActive, Sidebar);
+        Color(ImGuiCol.TitleBgCollapsed, Sidebar);
+        Color(ImGuiCol.MenuBarBg, Sidebar);
+        Color(ImGuiCol.PlotLines, Accent);
+        Color(ImGuiCol.PlotLinesHovered, AccentHover);
+        Color(ImGuiCol.PlotHistogramHovered, AccentHover);
+        Color(ImGuiCol.DragDropTarget, AccentHover);
+        Color(ImGuiCol.ModalWindowDimBg, new Vector4(0, 0, 0, 0.55f));
         Color(ImGuiCol.ScrollbarBg, Clear);
         Color(ImGuiCol.ScrollbarGrab, Frame);
         Color(ImGuiCol.ScrollbarGrabHovered, FrameHover);

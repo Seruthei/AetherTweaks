@@ -578,109 +578,43 @@ public sealed unsafe partial class BisChecker : Tweak
 
     // ------------------------------------------------------------------ settings
 
-    public override bool DrawSettings()
+    public override void DrawSettings(SettingsForm f)
     {
-        var changed = false;
+        f.Toggle("Check retainers when no job wants the item", S.CheckRetainers, v => S.CheckRetainers = v);
+        f.Toggle("Ignore limited jobs", S.HideLimitedJobs, v => S.HideLimitedJobs = v, "Blue Mage and Beastmaster.");
+        f.Toggle("Ignore shields for mages", S.IgnoreMageShields, v => S.IgnoreMageShields = v,
+                 "Thaumaturge, Conjurer, Black Mage and White Mage. A shield is never an upgrade for anyone holding a two-handed weapon, whatever this is set to.");
 
-        var check = S.CheckRetainers;
-        if (Widgets.ToggleRow("Check retainers when no job wants the item", ref check))
-        {
-            S.CheckRetainers = check;
-            changed = true;
-        }
-
-        var limited = S.HideLimitedJobs;
-        if (Widgets.ToggleRow("Ignore limited jobs (Blue Mage, Beastmaster)", ref limited))
-        {
-            S.HideLimitedJobs = limited;
-            changed = true;
-        }
-
-        var shields = S.IgnoreMageShields;
-        if (Widgets.ToggleRow("Ignore shields for mages (Thaumaturge, Conjurer, Black Mage, White Mage)", ref shields))
-        {
-            S.IgnoreMageShields = shields;
-            changed = true;
-        }
-        Widgets.Faint("A shield is never an upgrade for anyone holding a two-handed weapon, whatever this is set to.");
-
-        var marks = S.MarkInventory;
-        if (Widgets.ToggleRow("Mark gear icons in your bags and retainer bags", ref marks))
-        {
-            S.MarkInventory = marks;
-            changed = true;
-        }
+        f.Toggle("Mark gear icons in your bags and retainer bags", S.MarkInventory, v => S.MarkInventory = v);
         if (S.MarkInventory)
-        {
-            var ticks = S.MarkNotBis;
-            if (Widgets.ToggleRow("Also tick gear nobody needs (otherwise only upgrades get an X)", ref ticks))
-            {
-                S.MarkNotBis = ticks;
-                changed = true;
-            }
-            Widgets.Faint("A small padlock beside the X means nobody who wants the item is high enough level yet.");
-        }
+            f.Toggle("Also tick gear nobody needs", S.MarkNotBis, v => S.MarkNotBis = v,
+                     "Otherwise only upgrades get an X. A small padlock beside the X means nobody who wants the item is high enough level yet.", sub: true);
 
-        var panel = S.ShowUpgradePanel;
-        if (Widgets.ToggleRow("Show a panel beside the inventory that equips every upgrade in your bags", ref panel))
-        {
-            S.ShowUpgradePanel = panel;
-            changed = true;
-        }
-        if (S.ShowUpgradePanel)
-        {
-            Widgets.Faint("Each item goes to the first job, then the first retainer, it's an upgrade for and who is high enough level. It always saves the gearsets it changes. Retainers never get an item that's in one of your gearsets.");
-            if (S.LeftOut.Count > 0 && Widgets.SmallButton($"Stop leaving out {S.LeftOut.Count} item{(S.LeftOut.Count == 1 ? "" : "s")}##leftout"))
-            {
-                S.LeftOut.Clear();
-                changed = true;
-            }
-        }
+        f.Toggle("Show an upgrade panel beside the inventory", S.ShowUpgradePanel, v => S.ShowUpgradePanel = v,
+                 "It equips every upgrade in your bags. Each item goes to the first job, then the first retainer, it's an upgrade for and who is high enough level. It always saves the gearsets it changes. Retainers never get an item that's in one of your gearsets.");
+        if (S.ShowUpgradePanel && S.LeftOut.Count > 0)
+            f.Button($"{S.LeftOut.Count} item{(S.LeftOut.Count == 1 ? "" : "s")} left out of the panel", "Stop leaving out", () => { S.LeftOut.Clear(); f.MarkChanged(); }, sub: true);
 
-        var menu = S.EquipMenu;
-        if (Widgets.ToggleRow("Right-click menu: equip gear on a job or retainer", ref menu))
-        {
-            S.EquipMenu = menu;
-            changed = true;
-        }
+        f.Toggle("Right-click menu: equip gear on a job or retainer", S.EquipMenu, v => S.EquipMenu = v,
+                 "For retainers it walks to a summoning bell (vnavmesh), teleporting to Limsa Lominsa if there's none nearby (Lifestream), and collects a finished venture first, since that blocks gear changes.");
         if (S.EquipMenu)
         {
-            var toBags = S.ReplacedToBags;
-            if (Widgets.ToggleRow("Put a job's replaced item in your inventory (off = armoury chest)", ref toBags))
-            {
-                S.ReplacedToBags = toBags;
-                changed = true;
-            }
-            var retainerToBags = S.RetainerReplacedToBags;
-            if (Widgets.ToggleRow("Put a retainer's replaced item in your inventory (off = armoury chest)", ref retainerToBags))
-            {
-                S.RetainerReplacedToBags = retainerToBags;
-                changed = true;
-            }
-            var save = S.SaveGearset;
-            if (Widgets.ToggleRow("Save the job's gearset after equipping", ref save))
-            {
-                S.SaveGearset = save;
-                changed = true;
-            }
-            Widgets.Faint("Without saving, the gearset keeps the old item, so the new one still shows as an upgrade. For retainers it walks to a summoning bell (vnavmesh), teleporting to Limsa Lominsa if there's none nearby (Lifestream), and collects a finished venture first, since that blocks gear changes.");
+            f.Toggle("Put a job's replaced item in your inventory", S.ReplacedToBags, v => S.ReplacedToBags = v, "Off puts it in the armoury chest.", sub: true);
+            f.Toggle("Put a retainer's replaced item in your inventory", S.RetainerReplacedToBags, v => S.RetainerReplacedToBags = v, "Off puts it in the armoury chest.", sub: true);
+            f.Toggle("Save the job's gearset after equipping", S.SaveGearset, v => S.SaveGearset = v,
+                     "Without saving, the gearset keeps the old item, so the new one still shows as an upgrade.", sub: true);
         }
 
-        var bis = S.BisColor;
-        if (ImGui.InputInt("Colour: BiS for a job", ref bis)) { S.BisColor = Math.Clamp(bis, 1, 1000); changed = true; }
-        var ok = S.NotBisColor;
-        if (ImGui.InputInt("Colour: Not BiS", ref ok)) { S.NotBisColor = Math.Clamp(ok, 1, 1000); changed = true; }
-        var ret = S.RetainerBisColor;
-        if (ImGui.InputInt("Colour: BiS for a retainer (0 = auto purple)", ref ret)) { S.RetainerBisColor = Math.Clamp(ret, 0, 1000); changed = true; }
+        f.Number("Colour: BiS for a job", S.BisColor, v => S.BisColor = v, 1, 1000, "A game UI colour number.");
+        f.Number("Colour: not BiS", S.NotBisColor, v => S.NotBisColor = v, 1, 1000);
+        f.Number("Colour: BiS for a retainer", S.RetainerBisColor, v => S.RetainerBisColor = v, 0, 1000, "0 picks purple by itself.");
 
-        ImGui.Spacing();
         if (S.Retainers.Count == 0)
-            Widgets.Faint("No retainers known yet. Use a summoning bell to list them.");
+            f.Note("No retainers known yet. Use a summoning bell to list them.");
         else
             foreach (var r in S.Retainers.Values.OrderBy(r => r.Name))
-                Widgets.Faint($"{r.Name}  {Abbr(r.ClassJob)} {r.Level}  {(r.GearKnown ? "gear known" : "open this retainer once to learn its gear")}");
+                f.Note($"{r.Name}  {Abbr(r.ClassJob)} {r.Level}  {(r.GearKnown ? "gear known" : "open this retainer once to learn its gear")}");
 
-        Widgets.Faint("Compares against each job's saved gearsets: higher item level wins; at equal item level, the job's stat priority from The Balance decides. Materia is ignored.");
-        return changed;
+        f.Note("Compares against each job's saved gearsets: higher item level wins; at equal item level, the job's stat priority from The Balance decides. Materia is ignored.");
     }
 }

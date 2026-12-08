@@ -229,12 +229,12 @@ namespace AetherTweaks.Windows
             ImGui.SameLine(0, 18);
             var inProgress = CompletionCatalogue.Duties.Concat(CompletionCatalogue.Quests).Count(e => InFilters(e) && InProgress(e));
             if (Pill($"In progress only ({inProgress})", Data.OnlyInProgress, "inprog")) { Data.OnlyInProgress = !Data.OnlyInProgress; dirty = true; }
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Quests in your journal, plus anything you've flagged as in progress.");
+            Widgets.Tip("Quests in your journal, plus anything you've flagged as in progress.");
             if (Data.Hidden.Count > 0)
             {
                 ImGui.SameLine(0, 6);
                 if (Pill($"Show hidden ({Data.Hidden.Count})", Data.ShowHidden, "showhidden")) { Data.ShowHidden = !Data.ShowHidden; dirty = true; }
-                if (ImGui.IsItemHovered()) ImGui.SetTooltip("Things you've put away for later. Shown greyed out so you can bring them back.");
+                Widgets.Tip("Things you've put away for later. Shown greyed out so you can bring them back.");
             }
             ImGui.Dummy(new Vector2(0, 2));
 
@@ -246,7 +246,7 @@ namespace AetherTweaks.Windows
                 dirty = true;
                 nextRefresh = DateTime.MinValue;
             }
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Show the expansions whose main story you've started.");
+            Widgets.Tip("Show the expansions whose main story you've started.");
             var shown = ShownExpansions;
             for (var x = 0; x < CompletionCatalogue.ExpansionShort.Length; x++)
             {
@@ -260,7 +260,7 @@ namespace AetherTweaks.Windows
                     dirty = true;
                     nextRefresh = DateTime.MinValue;
                 }
-                if (ImGui.IsItemHovered()) ImGui.SetTooltip(CompletionCatalogue.ExpansionNames[x]);
+                Widgets.Tip(CompletionCatalogue.ExpansionNames[x]);
             }
 
             // Duty difficulty
