@@ -31,25 +31,39 @@ switched off; turn on the ones you want.
 | Hide My Retainers' Listings | Market Board | Removes your own retainers from market board results and Compare Prices, so you never undercut yourself. |
 | Auto-Retry Compare Prices | Market Board | When Compare Prices is throttled or stuck on "Please wait...", backs out and compares again. |
 | Market Window Buttons | Market Board | Adds buttons to your retainer's Markets window that run any chat command (e.g. Auto-Marketbuddy's preview). |
-| BiS Checker | Items | Gear tooltips say whether an item is an upgrade for your gearsets or your retainers, and marks gear in your bags with a tick (not an upgrade) or X (upgrade). Right-click gear to equip it on a job or retainer (getting to a summoning bell uses vnavmesh, and Lifestream if it has to teleport). A retainer's finished venture is collected first, since it blocks gear changes. A panel beside the inventory equips every upgrade in your bags in one go. A padlock beside the X means nobody is high enough level for the item yet. |
-| Desynthesis XP Highlight | Items | Colours the Desynthesizable numbers red in tooltips when desynthesizing would give you experience. |
+| BiS Checker | Items | Gear tooltips say whether an item is an upgrade for your gearsets or your retainers, and marks gear in your bags with a tick (not an upgrade) or X (upgrade). Right-click gear to equip it on a job or retainer (getting to a summoning bell uses vnavmesh, and Lifestream if it has to teleport). A retainer's finished venture is collected first, since it blocks gear changes. A panel beside the inventory equips every upgrade in your bags and armoury chest in one go. Retainers are kept per character. A padlock beside the X means nobody is high enough level for the item yet. |
+| Desynthesis XP Highlight | Items | Colours the Desynthesizable number red in tooltips when desynthesizing would give you experience. Works on its own; with Simple Tweaks' desynthesis tooltip it colours your skill number too. |
 | Auto Materia Extraction | Items | Extracts materia from 100%-spiritbond equipped gear once you're out of combat and duties. |
 | Registered Item Marks | Inventory | Green tick / red X on cards, minions, mounts, framer's kits and other registerables in your bags, and green/red names in shop lists. |
 | Split Stack Into Singles | Inventory | Adds a button to "Remove how many from stack?" that splits the whole stack into stacks of 1. |
 | Combine Stacks | Inventory | Right-click menu entry that merges all partial stacks of an item in that inventory. |
 | Move to Bag Hotkeys | Inventory | Hover an item and press Ctrl+1 to Ctrl+4 (adjustable) to move it to that bag. |
 | Character Window: Open on Classes/Jobs | General | The Character window opens on Classes/Jobs the first time after login. |
-| Free Company Buff Timer | General | Shows the time left on FC action buffs (e.g. Jackpot) on hover. |
+| Free Company Buff Timer | General | Shows the time left on FC action buffs (e.g. Jackpot) on hover. Kept per character. |
 | Wondrous Tails Shuffle Advisor | Weekly | A note on the journal with exact Keep vs Shuffle odds and a verdict. |
 
 ## Planner pages
 
-- **Checklists**: your own lists of tasks, notes and nested groups, ticked off in game.
+- **Checklists**: your own lists of tasks, notes and nested groups, ticked off in game. Right-click a task
+  or group to have it untick by itself at the daily or weekly reset.
 - **Completion**: every dungeon, trial, raid and other duty, and every quest (main story, side quests
   by zone, Hildibrand, Delivery Moogle, Scholasticate, allied societies...), ticked off from what the game
   says you've completed. Filters for expansions you've started, savage/extreme, deep dungeons, quest
   groups and "hide done"; flag things as in progress or hide them for later; mark anything by hand if the
   game's check is wrong. Everything comes from the game's own data, so it stays current with patches.
+
+The search box at the top also finds settings: type "colour" and every tweak with a colour setting shows up,
+with its settings opened.
+
+## Game language
+
+The window is in English, but the tweaks work with the game in English, German, French or Japanese: where
+one has to recognise a piece of game text, it uses the game's own words. Two things are less certain outside
+English and haven't been tested there:
+
+- **Free Company Buff Timer** reads times like "23h" from the Free Company window. If your language writes
+  them another way, it can only learn the time when you start an action yourself.
+- **Desynthesis XP Highlight** can't find its line in Japanese tooltips, which have no "Desynthesizable:" label.
 
 ## Build it yourself (Windows)
 

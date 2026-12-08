@@ -105,11 +105,11 @@ public sealed unsafe class AutoRetryComparePrices : Tweak
 
                 // The retry budget resets whenever the sell window closes (i.e. per item).
                 string reason;
-                if (ContainsVisibleText(results, S.ThrottleText))
+                if (Shows(results, S.ThrottleText, 1997, 1998))
                 {
                     reason = "Search throttled";
                 }
-                else if (ContainsVisibleText(results, S.LoadingText))
+                else if (Shows(results, S.LoadingText, 6841))
                 {
                     // Normal searches show "Please wait..." briefly; only act if it hangs around.
                     loadingSince ??= DateTime.UtcNow;
@@ -158,6 +158,18 @@ public sealed unsafe class AutoRetryComparePrices : Tweak
         return addon->IsVisible ? addon : null;
     }
 
+    /// <summary>
+    /// The text from the settings, or the game's own message in its language (rows of the Addon sheet), so
+    /// nothing has to be typed in for German, French or Japanese.
+    /// </summary>
+    private static bool Shows(AtkUnitBase* addon, string text, params uint[] rows)
+    {
+        if (ContainsVisibleText(addon, text)) return true;
+        foreach (var row in rows)
+            if (ContainsVisibleText(addon, GameText.Addon(row).TrimEnd('.', '。'))) return true;
+        return false;
+    }
+
     /// <summary>True if any visible text node in the addon (including inside components) contains the text.</summary>
     private static bool ContainsVisibleText(AtkUnitBase* addon, string text)
     {
@@ -195,7 +207,7 @@ public sealed unsafe class AutoRetryComparePrices : Tweak
         f.Slider("Max retries per item", S.MaxRetries, v => S.MaxRetries = v, 1, 10);
         f.Toggle("Print to chat when retrying", S.AnnounceInChat, v => S.AnnounceInChat = v);
         f.Slider("Retry if stuck loading for", S.StuckSeconds, v => S.StuckSeconds = v, 0.5f, 10f, format: "%.1f s");
-        f.Text("Loading message", S.LoadingText, v => S.LoadingText = v, "Only change this if your game isn't in English.");
-        f.Text("Throttle message", S.ThrottleText, v => S.ThrottleText = v, "Only change this if your game isn't in English.");
+        f.Text("Loading message", S.LoadingText, v => S.LoadingText = v, "The game's own message is recognised in every language. This is looked for as well.");
+        f.Text("Throttle message", S.ThrottleText, v => S.ThrottleText = v, "The game's own message is recognised in every language. This is looked for as well.");
     }
 }

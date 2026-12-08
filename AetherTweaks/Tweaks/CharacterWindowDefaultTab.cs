@@ -20,14 +20,19 @@ public sealed unsafe class CharacterWindowDefaultTab : Tweak
     [Serializable]
     public class Settings
     {
-        /// <summary>Tab label to open. Change only if your game isn't in English.</summary>
-        public string TabLabel { get; set; } = "Classes/Jobs";
+        /// <summary>Tab label to open. Left at this, it's looked up in the game's language.</summary>
+        public string TabLabel { get; set; } = DefaultTab;
 
         /// <summary>Switch every time the window opens, not just the first time after login.</summary>
         public bool EveryTime { get; set; } = false;
     }
 
     private const string CharacterAddon = "Character";
+    private const string DefaultTab = "Classes/Jobs";
+
+    /// <summary>What the tab is called on screen: the game's own name for Classes/Jobs (Addon row 760) unless you chose another tab.</summary>
+    private string TabName =>
+        string.Equals(S.TabLabel.Trim(), DefaultTab, StringComparison.OrdinalIgnoreCase) && GameText.Addon(760) is { Length: > 0 } local ? local : S.TabLabel.Trim();
 
     public override string Key => "CharacterWindowDefaultTab";
     public override string Name => "Character Window: Open on Classes/Jobs";
@@ -72,7 +77,7 @@ public sealed unsafe class CharacterWindowDefaultTab : Tweak
         try
         {
             var addon = (AtkUnitBase*)args.Addon.Address;
-            if (addon != null && ClickTab(addon, S.TabLabel))
+            if (addon != null && ClickTab(addon, TabName))
                 doneThisSession = true;
         }
         catch (Exception ex)
@@ -162,6 +167,6 @@ public sealed unsafe class CharacterWindowDefaultTab : Tweak
     public override void DrawSettings(SettingsForm f)
     {
         f.Toggle("Switch every time the window opens", S.EveryTime, v => S.EveryTime = v);
-        f.Text("Tab name", S.TabLabel, v => S.TabLabel = v, "Only change this if your game isn't in English. Any tab name works, e.g. \"Profile\".");
+        f.Text("Tab name", S.TabLabel, v => S.TabLabel = v, "Classes/Jobs works in every game language. For another tab, type its name as your game shows it, e.g. \"Profile\".");
     }
 }

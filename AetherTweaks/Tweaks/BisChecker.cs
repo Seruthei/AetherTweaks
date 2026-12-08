@@ -58,6 +58,8 @@ public sealed unsafe partial class BisChecker : Tweak
 
         /// <summary>The panel beside the inventory that equips every upgrade in your bags.</summary>
         public bool ShowUpgradePanel { get; set; } = true;
+        /// <summary>The panel also looks in the armoury chest, where gear often ends up without being put on anyone.</summary>
+        public bool UpgradeArmoury { get; set; } = true;
         /// <summary>Items the panel leaves alone (HQ ids are +1,000,000).</summary>
         public HashSet<uint> LeftOut { get; set; } = new();
 
@@ -74,6 +76,18 @@ public sealed unsafe partial class BisChecker : Tweak
         /// <summary>Equipped item ids by equipment slot (0 = main hand ... 12 = left ring); HQ ids are +1,000,000.</summary>
         public uint[] Items { get; set; } = Array.Empty<uint>();
         public bool GearKnown { get; set; }
+        /// <summary>Content id of the character it belongs to. 0 = learned before this was kept: anyone's, until its owner next sees it.</summary>
+        public ulong Owner { get; set; }
+    }
+
+    /// <summary>The retainers of the character that's logged in: another character's can't be given anything.</summary>
+    private IEnumerable<KeyValuePair<ulong, RetainerGear>> MyRetainers
+    {
+        get
+        {
+            var me = Services.PlayerState.ContentId;
+            return S.Retainers.Where(kv => kv.Value.Owner == 0 || kv.Value.Owner == me).OrderBy(kv => kv.Value.Name);
+        }
     }
 
     private const string TooltipAddon = "ItemDetail";
@@ -312,7 +326,7 @@ public sealed unsafe partial class BisChecker : Tweak
     private List<(Verdict V, bool Known)> CheckRetainers(ItemInfo item)
     {
         var list = new List<(Verdict, bool)>();
-        foreach (var (id, r) in S.Retainers.OrderBy(kv => kv.Value.Name))
+        foreach (var (id, r) in MyRetainers)
         {
             if (r.ClassJob == 0 || !Wanted(item, r.ClassJob)) continue;
             var canWear = r.Level >= item.EquipLevel;
@@ -533,6 +547,8 @@ public sealed unsafe partial class BisChecker : Tweak
         var rm = RetainerManager.Instance();
         if (rm == null || !rm->IsReady) return;
         var changed = false;
+        var me = Services.PlayerState.ContentId;
+        if (me == 0) return;
 
         // Name / job / level for every retainer (available after using a summoning bell).
         for (var i = 0u; i < 10; i++)
@@ -540,6 +556,7 @@ public sealed unsafe partial class BisChecker : Tweak
             var r = rm->GetRetainerBySortedIndex(i);
             if (r == null || r->RetainerId == 0) continue;
             if (!S.Retainers.TryGetValue(r->RetainerId, out var g)) { g = new RetainerGear(); S.Retainers[r->RetainerId] = g; changed = true; }
+            if (g.Owner != me) { g.Owner = me; changed = true; }
             var name = r->NameString;
             if (g.Name != name || g.ClassJob != r->ClassJob || g.Level != r->Level)
             {
@@ -591,7 +608,10 @@ public sealed unsafe partial class BisChecker : Tweak
                      "Otherwise only upgrades get an X. A small padlock beside the X means nobody who wants the item is high enough level yet.", sub: true);
 
         f.Toggle("Show an upgrade panel beside the inventory", S.ShowUpgradePanel, v => S.ShowUpgradePanel = v,
-                 "It equips every upgrade in your bags. Each item goes to the first job, then the first retainer, it's an upgrade for and who is high enough level. It always saves the gearsets it changes. Retainers never get an item that's in one of your gearsets.");
+                 "It equips every upgrade you're carrying. Each item goes to the first job, then the first retainer, it's an upgrade for and who is high enough level. It always saves the gearsets it changes. Retainers never get an item that's in one of your gearsets.");
+        if (S.ShowUpgradePanel)
+            f.Toggle("Include the armoury chest", S.UpgradeArmoury, v => { S.UpgradeArmoury = v; nextPanelScan = DateTime.MinValue; },
+                     "Off only looks in your inventory.", sub: true);
         if (S.ShowUpgradePanel && S.LeftOut.Count > 0)
             f.Button($"{S.LeftOut.Count} item{(S.LeftOut.Count == 1 ? "" : "s")} left out of the panel", "Stop leaving out", () => { S.LeftOut.Clear(); f.MarkChanged(); }, sub: true);
 
@@ -609,10 +629,11 @@ public sealed unsafe partial class BisChecker : Tweak
         f.Number("Colour: not BiS", S.NotBisColor, v => S.NotBisColor = v, 1, 1000);
         f.Number("Colour: BiS for a retainer", S.RetainerBisColor, v => S.RetainerBisColor = v, 0, 1000, "0 picks purple by itself.");
 
-        if (S.Retainers.Count == 0)
-            f.Note("No retainers known yet. Use a summoning bell to list them.");
+        var retainers = MyRetainers.Select(kv => kv.Value).ToList();
+        if (retainers.Count == 0)
+            f.Note("No retainers known yet for this character. Use a summoning bell to list them.");
         else
-            foreach (var r in S.Retainers.Values.OrderBy(r => r.Name))
+            foreach (var r in retainers)
                 f.Note($"{r.Name}  {Abbr(r.ClassJob)} {r.Level}  {(r.GearKnown ? "gear known" : "open this retainer once to learn its gear")}");
 
         f.Note("Compares against each job's saved gearsets: higher item level wins; at equal item level, the job's stat priority from The Balance decides. Materia is ignored.");

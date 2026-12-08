@@ -56,44 +56,6 @@ public sealed unsafe class RegisteredItems : Tweak
             Services.AddonLifecycle.RegisterListener(AddonEvent.PreDraw, name, OnShopPreDraw);
             Services.AddonLifecycle.RegisterListener(AddonEvent.PreFinalize, name, OnShopFinalize);
         }
-        Services.AddonLifecycle.RegisterListener(AddonEvent.PostRefresh, OnAnyRefresh);
-        Services.AddonLifecycle.RegisterListener(AddonEvent.PostRequestedUpdate, OnAnyRefresh);
-    }
-
-    // ------------------------------------------------------------------ diagnostics (one log line per window)
-
-    private readonly HashSet<string> diagnosed = new();
-
-    /// <summary>Logs, once, any window that lists registerable items: its name and what its name text looks like.</summary>
-    private void OnAnyRefresh(AddonEvent type, AddonArgs args)
-    {
-        try
-        {
-            var name = args.AddonName;
-            if (diagnosed.Contains(name) || name.StartsWith("Item", StringComparison.Ordinal) || name.StartsWith("Chat", StringComparison.Ordinal)) return;
-            var addon = (AtkUnitBase*)args.Addon.Address;
-            if (addon == null) return;
-            var nodes = new List<nint>();
-            CollectText(&addon->UldManager, nodes, 0);
-            var hits = 0;
-            string sample = "";
-            foreach (var n in nodes)
-            {
-                var t = (AtkTextNode*)n;
-                var text = Plain(t);
-                if (text.Length < 3 || RegisteredByName(text) == null) continue;
-                hits++;
-                if (sample.Length == 0)
-                {
-                    var raw = t->NodeText.AsSpan();
-                    sample = $"'{text}' raw={raw.Length}b payloads={raw.IndexOf((byte)0x02) >= 0} colour={t->TextColor.R},{t->TextColor.G},{t->TextColor.B}";
-                }
-            }
-            if (hits < 2) return;
-            diagnosed.Add(name);
-            Services.Log.Info($"[RegisteredItems] window '{name}' lists {hits} registerables (known shop: {Array.IndexOf(ShopAddons, name) >= 0}); first {sample}; {nodes.Count} text nodes");
-        }
-        catch (Exception ex) { Services.Log.Error(ex, "[RegisteredItems] diagnose failed"); }
     }
 
     protected override void OnDisable()
@@ -104,8 +66,6 @@ public sealed unsafe class RegisteredItems : Tweak
             Services.AddonLifecycle.UnregisterListener(AddonEvent.PreDraw, name, OnShopPreDraw);
             Services.AddonLifecycle.UnregisterListener(AddonEvent.PreFinalize, name, OnShopFinalize);
         }
-        Services.AddonLifecycle.UnregisterListener(AddonEvent.PostRefresh, OnAnyRefresh);
-        Services.AddonLifecycle.UnregisterListener(AddonEvent.PostRequestedUpdate, OnAnyRefresh);
         RestoreAll();
     }
 

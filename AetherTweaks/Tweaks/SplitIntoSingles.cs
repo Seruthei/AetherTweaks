@@ -142,7 +142,8 @@ public sealed unsafe class SplitIntoSingles : Tweak
         if (!unit->IsVisible || unit->RootNode == null) return;
 
         // Only the Split box (not e.g. the market's quantity box).
-        if (dialog->PromptText == null || !dialog->PromptText->NodeText.ToString().Contains("from stack", StringComparison.OrdinalIgnoreCase))
+        // Told apart by its question, in the game's own language (Addon row 533).
+        if (dialog->PromptText == null || !GameText.Has(dialog->PromptText->NodeText.ToString(), "from stack", 533))
             return;
 
         var agent = AgentInventoryContext.Instance();

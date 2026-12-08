@@ -42,7 +42,7 @@ public sealed class MainWindow : AppWindow
         {
             ChecklistsCategory => "Search checklists",
             CompletionCategory => "Search duties & quests",
-            _ => "Search tweaks",
+            _ => "Search tweaks & settings",
         }, Theme.Px(220));
     }
 
@@ -175,7 +175,33 @@ public sealed class MainWindow : AppWindow
 
         return tweak.Name.Contains(search, StringComparison.OrdinalIgnoreCase)
             || tweak.Description.Contains(search, StringComparison.OrdinalIgnoreCase)
-            || tweak.Category.Contains(search, StringComparison.OrdinalIgnoreCase);
+            || tweak.Category.Contains(search, StringComparison.OrdinalIgnoreCase)
+            || SettingsMatch(tweak);
+    }
+
+    private readonly System.Collections.Generic.Dictionary<string, bool> settingsHits = new();
+    private string settingsHitsFor = string.Empty;
+
+    /// <summary>
+    /// Whether the search finds one of this tweak's settings. Looked up once per tweak for each thing typed,
+    /// since it runs the tweak's settings code. Only for tweaks that are on: the others don't show settings.
+    /// </summary>
+    private bool SettingsMatch(Tweak tweak)
+    {
+        if (search.Length == 0 || !tweak.Enabled || !tweak.HasSettings) return false;
+        if (settingsHitsFor != search)
+        {
+            settingsHits.Clear();
+            settingsHitsFor = search;
+        }
+        if (settingsHits.TryGetValue(tweak.Key, out var hit)) return hit;
+        try { hit = tweakForm.Finds(search, () => tweak.DrawSettings(tweakForm)); }
+        catch (Exception ex)
+        {
+            Services.Log.Error(ex, $"Couldn't search the settings of {tweak.Name}");
+            hit = false;
+        }
+        return settingsHits[tweak.Key] = hit;
     }
 
     private void DrawTweakCard(Tweak tweak, float width)
@@ -204,13 +230,18 @@ public sealed class MainWindow : AppWindow
         var enabled = tweak.Enabled;
         ImGui.SetCursorScreenPos(new Vector2(Widgets.CardInnerRight - Widgets.ToggleWidth, rowY - Theme.Px(3)));
         if (Widgets.Toggle("##enabled", ref enabled))
-            manager.SetEnabled(tweak, enabled);
+        {
+            if (!manager.SetEnabled(tweak, enabled))
+                Toasts.Show($"{tweak.Name} couldn't be switched on. The reason is in /xllog.", Theme.Red);
+            settingsHits.Clear();
+        }
         ImGui.SetCursorScreenPos(next);
 
         if (tweak.Enabled && tweak.HasSettings)
         {
             Widgets.Divider();
-            if (Widgets.Fold("Settings", openAtFirst: false))
+            // Opened for you when the search found one of its settings.
+            if (Widgets.Fold("Settings", openAtFirst: false, force: SettingsMatch(tweak)))
             {
                 tweakForm.BeginRows();
                 tweak.DrawSettings(tweakForm);

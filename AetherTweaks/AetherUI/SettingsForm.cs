@@ -57,6 +57,26 @@ public sealed class SettingsForm
         sectionMatches = firstRow = true;
     }
 
+    /// <summary>
+    /// Whether any of these rows matches the words in text, without drawing them: for a search box elsewhere
+    /// that should also find settings that are folded away. The rows are the same code that draws them, and
+    /// they mustn't be inside a Section.
+    /// </summary>
+    public bool Finds(string text, Action rows)
+    {
+        var before = (search, split, words, sectionMatches, sectionTitle, firstRow);
+        search = split = text;
+        words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        (sectionMatches, sectionTitle, probing, anyMatch) = (false, "", true, false);
+        try { if (words.Length > 0) rows(); }
+        finally
+        {
+            probing = false;
+            (search, split, words, sectionMatches, sectionTitle, firstRow) = before;
+        }
+        return anyMatch;
+    }
+
     /// <summary>Says a setting changed, for a Button whose click changes one.</summary>
     public void MarkChanged() => changed = true;
 

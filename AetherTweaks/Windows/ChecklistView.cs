@@ -16,6 +16,16 @@ namespace AetherTweaks
         Group,
     }
 
+    /// <summary>When a task, or every task in a group, unticks by itself.</summary>
+    public enum ChecklistReset
+    {
+        Never,
+        /// <summary>At the game's daily reset, 15:00 UTC.</summary>
+        Daily,
+        /// <summary>At the game's weekly reset, Tuesday 08:00 UTC.</summary>
+        Weekly,
+    }
+
     /// <summary>One line in a checklist: a task you tick off, a plain note, or a group of more lines.</summary>
     [Serializable]
     public class ChecklistNode
@@ -25,6 +35,12 @@ namespace AetherTweaks
         public bool Done { get; set; }
         public bool Collapsed { get; set; }
         public List<ChecklistNode> Children { get; set; } = new();
+
+        /// <summary>Unticks itself (a task) or everything inside (a group) at the game's daily or weekly reset.</summary>
+        public ChecklistReset Reset { get; set; }
+
+        /// <summary>When it last did, or when Reset was chosen: seconds since 1970, UTC.</summary>
+        public long LastReset { get; set; }
 
         public ChecklistNode() { }
 
@@ -94,19 +110,95 @@ namespace AetherTweaks.Windows
         }
 
         /// <summary>Tasks not yet done, across every section (for the sidebar count).</summary>
-        public int OpenCount => Data.Sections.Sum(s => Count(s).Total - Count(s).Done);
+        public int OpenCount
+        {
+            get
+            {
+                ApplyResets();
+                return Data.Sections.Sum(s => Count(s).Total - Count(s).Done);
+            }
+        }
+
+        // ------------------------------------------------------------------ daily and weekly resets
+
+        private DateTime nextResetCheck;
+
+        /// <summary>The game's most recent daily (15:00 UTC) or weekly (Tuesday 08:00 UTC) reset.</summary>
+        internal static DateTime LastGameReset(ChecklistReset kind, DateTime nowUtc)
+        {
+            if (kind == ChecklistReset.Daily)
+            {
+                var today = nowUtc.Date.AddHours(15);
+                return today <= nowUtc ? today : today.AddDays(-1);
+            }
+            var t = nowUtc.Date.AddHours(8);
+            while (t.DayOfWeek != DayOfWeek.Tuesday || t > nowUtc) t = t.AddDays(-1);
+            return t;
+        }
+
+        /// <summary>Unticks what's due. Looked at twice a minute; a reset that passed while the game was closed still counts.</summary>
+        private void ApplyResets()
+        {
+            var now = DateTime.UtcNow;
+            if (now < nextResetCheck) return;
+            nextResetCheck = now.AddSeconds(30);
+            var changed = false;
+            foreach (var s in Data.Sections) changed |= ApplyReset(s, now);
+            if (changed) config.Save();
+        }
+
+        private static bool ApplyReset(ChecklistNode node, DateTime now)
+        {
+            var changed = false;
+            if (node.Reset != ChecklistReset.Never && node.Kind != ChecklistKind.Note)
+            {
+                var due = new DateTimeOffset(LastGameReset(node.Reset, now), TimeSpan.Zero).ToUnixTimeSeconds();
+                if (node.LastReset < due)
+                {
+                    if (node.Kind == ChecklistKind.Task) node.Done = false;
+                    else SetAll(node, false);
+                    node.LastReset = new DateTimeOffset(now, TimeSpan.Zero).ToUnixTimeSeconds();
+                    changed = true;
+                }
+            }
+            foreach (var c in node.Children) changed |= ApplyReset(c, now);
+            return changed;
+        }
+
+        private void SetReset(ChecklistNode node, ChecklistReset kind) => pending.Add(() =>
+        {
+            node.Reset = kind;
+            // From now: what's ticked today stays ticked until the next reset.
+            node.LastReset = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        });
+
+        private static string ResetWord(ChecklistReset kind) => kind switch
+        {
+            ChecklistReset.Daily => "daily",
+            ChecklistReset.Weekly => "weekly",
+            _ => string.Empty,
+        };
+
+        /// <summary>A faint "daily" or "weekly" after the line just drawn, where there's room for it.</summary>
+        private static void ResetTag(ChecklistNode node, Vector2 at, float right)
+        {
+            if (node.Reset == ChecklistReset.Never || node.Kind == ChecklistKind.Note) return;
+            var word = ResetWord(node.Reset);
+            if (at.X + ImGui.CalcTextSize(word).X > right) return;
+            ImGui.GetWindowDrawList().AddText(at, Theme.U32(Theme.TextFaint), word);
+        }
 
         public void Draw(float width, string searchText)
         {
             search = searchText.Trim();
             if (confirmDelete != null && DateTime.Now > confirmUntil) confirmDelete = null;
 
-            ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(8, 5));
+            ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, Theme.Px(8, 5));
             var left = ImGui.GetCursorScreenPos().X;
             var right = left + width;
 
             DrawTopBar(left, right);
-            ImGui.Dummy(new Vector2(0, 2));
+            ImGui.Dummy(Theme.Px(0, 2));
 
             if (addingSection)
                 DrawAddBox(null, left, right, true);
@@ -149,7 +241,7 @@ namespace AetherTweaks.Windows
             Widgets.Heading("Checklists");
             var open = OpenCount;
             ImGui.SameLine();
-            ImGui.SetCursorScreenPos(new Vector2(ImGui.GetCursorScreenPos().X, y + 3));
+            ImGui.SetCursorScreenPos(new Vector2(ImGui.GetCursorScreenPos().X, y + Theme.Px(3)));
             ImGui.PushStyleColor(ImGuiCol.Text, Theme.TextFaint);
             ImGui.TextUnformatted(open == 0 ? "all done!" : $"{open} left to do");
             ImGui.PopStyleColor();
@@ -158,8 +250,8 @@ namespace AetherTweaks.Windows
             var btnLabel = "New section";
             var btnW = Widgets.ButtonWidth(btnLabel, icon: FontAwesomeIcon.Plus);
             var toggleLabel = "Hide done";
-            var toggleW = Widgets.ToggleWidth + 8 + ImGui.CalcTextSize(toggleLabel).X;
-            ImGui.SetCursorScreenPos(new Vector2(right - btnW - 14 - toggleW, y));
+            var toggleW = Widgets.ToggleWidth + Theme.Px(8) + ImGui.CalcTextSize(toggleLabel).X;
+            ImGui.SetCursorScreenPos(new Vector2(right - btnW - Theme.Px(14) - toggleW, y));
             var hide = Data.HideDone;
             if (Widgets.ToggleRow(toggleLabel, ref hide))
             {
@@ -175,7 +267,7 @@ namespace AetherTweaks.Windows
                 addText = string.Empty;
                 focusAdd = addingSection;
             }
-            ImGui.SetCursorScreenPos(new Vector2(left, y + ImGui.GetFrameHeight() + 8));
+            ImGui.SetCursorScreenPos(new Vector2(left, y + ImGui.GetFrameHeight() + Theme.Px(8)));
         }
 
         // ------------------------------------------------------------------ sections
@@ -192,16 +284,16 @@ namespace AetherTweaks.Windows
 
             // Collapse arrow
             ImGui.SetCursorScreenPos(new Vector2(left, y));
-            if (ImGui.InvisibleButton("##arrow", new Vector2(lineH, lineH + 2)))
+            if (ImGui.InvisibleButton("##arrow", new Vector2(lineH, lineH + Theme.Px(2))))
                 pending.Add(() => section.Collapsed = !section.Collapsed);
-            Arrow(new Vector2(left + lineH * 0.5f, y + lineH * 0.5f + 2), collapsed, ImGui.IsItemHovered() ? Theme.Text : Theme.TextMuted);
-            ImGui.SameLine(0, 6);
+            Arrow(new Vector2(left + lineH * 0.5f, y + lineH * 0.5f + Theme.Px(2)), collapsed, ImGui.IsItemHovered() ? Theme.Text : Theme.TextMuted);
+            ImGui.SameLine(0, Theme.Px(6));
 
             // Title (or its editor), then progress
-            var iconsW = 4 * (Widgets.IconSize + 2);
+            var iconsW = 4 * (Widgets.IconSize + Theme.Px(2));
             if (editing == section)
             {
-                DrawEditor(right - iconsW - ImGui.GetCursorScreenPos().X - 8);
+                DrawEditor(right - iconsW - ImGui.GetCursorScreenPos().X - Theme.Px(8));
             }
             else
             {
@@ -211,35 +303,36 @@ namespace AetherTweaks.Windows
                 var (done, total) = Count(section);
                 if (total > 0)
                 {
-                    ImGui.SameLine(0, 10);
+                    ImGui.SameLine(0, Theme.Px(10));
                     ProgressPill(done, total);
                 }
+                ResetTag(section, new Vector2(ImGui.GetItemRectMax().X + Theme.Px(10), y + Theme.Px(2)), right - iconsW - Theme.Px(8));
             }
-            if (ImGui.IsMouseHoveringRect(new Vector2(left, y), new Vector2(right, y + lineH + 6)) && ImGui.IsMouseClicked(ImGuiMouseButton.Right))
+            if (ImGui.IsMouseHoveringRect(new Vector2(left, y), new Vector2(right, y + lineH + Theme.Px(6))) && ImGui.IsMouseClicked(ImGuiMouseButton.Right))
                 OpenMenu(section, Data.Sections);
 
             // Section buttons, top right.
-            ImGui.SetCursorScreenPos(new Vector2(right - iconsW, y - 1));
+            ImGui.SetCursorScreenPos(new Vector2(right - iconsW, y - Theme.Px(1)));
             if (Widgets.IconButton("##add", FontAwesomeIcon.Plus, "Add a task, note or group"))
                 StartAdd(section, ChecklistKind.Task);
-            ImGui.SameLine(0, 2);
+            ImGui.SameLine(0, Theme.Px(2));
             if (Widgets.IconButton("##edit", FontAwesomeIcon.Pen, "Rename"))
                 StartEdit(section);
-            ImGui.SameLine(0, 2);
+            ImGui.SameLine(0, Theme.Px(2));
             DeleteButton(section, Data.Sections);
-            ImGui.SameLine(0, 2);
+            ImGui.SameLine(0, Theme.Px(2));
             if (Widgets.IconButton("##more", FontAwesomeIcon.EllipsisH, "More"))
                 OpenMenu(section, Data.Sections);
 
-            ImGui.SetCursorScreenPos(new Vector2(left, y + lineH * 1.08f + 10));
+            ImGui.SetCursorScreenPos(new Vector2(left, y + lineH * 1.08f + Theme.Px(10)));
 
             if (!collapsed)
             {
                 var shown = 0;
                 foreach (var child in section.Children)
-                    if (DrawNode(child, section.Children, left + 4, right)) shown++;
+                    if (DrawNode(child, section.Children, left + Theme.Px(4), right)) shown++;
                 if (addTarget == section)
-                    DrawAddBox(section, left + 4, right, false);
+                    DrawAddBox(section, left + Theme.Px(4), right, false);
                 else if (shown == 0)
                     Widgets.Faint(section.Children.Count == 0 ? "Empty. Press + to add something." : "Everything here is done.");
             }
@@ -259,10 +352,10 @@ namespace AetherTweaks.Windows
             var spacingY = ImGui.GetStyle().ItemSpacing.Y;
             var isGroup = node.Kind == ChecklistKind.Group;
             var iconCount = isGroup ? 3 : 2;
-            var iconsW = iconCount * (Widgets.IconSize + 2);
+            var iconsW = iconCount * (Widgets.IconSize + Theme.Px(2));
             var start = new Vector2(left, ImGui.GetCursorScreenPos().Y);
-            var textX = left + lineH + 8;
-            var wrapRight = right - iconsW - 8;
+            var textX = left + lineH + Theme.Px(8);
+            var wrapRight = right - iconsW - Theme.Px(8);
             var searching = search.Length > 0;
             var collapsed = node.Collapsed && !searching;
             var dl = ImGui.GetWindowDrawList();
@@ -278,7 +371,7 @@ namespace AetherTweaks.Windows
                     break;
                 case ChecklistKind.Note:
                     ImGui.Dummy(new Vector2(lineH, lineH));
-                    dl.AddRectFilled(start + new Vector2(lineH * 0.5f - 1.5f, 1), start + new Vector2(lineH * 0.5f + 1.5f, lineH - 1), Theme.U32(NoteColour), 1.5f);
+                    dl.AddRectFilled(start + new Vector2(lineH * 0.5f - 1.5f, 1), start + new Vector2(lineH * 0.5f + 1.5f, lineH - Theme.Px(1)), Theme.U32(NoteColour), 1.5f);
                     break;
                 default:
                     if (ImGui.InvisibleButton("##arrow", new Vector2(lineH, lineH)))
@@ -333,15 +426,18 @@ namespace AetherTweaks.Windows
                     var (done, total) = Count(node);
                     if (total > 0)
                     {
-                        ImGui.SameLine(0, 8);
+                        ImGui.SameLine(0, Theme.Px(8));
                         ProgressPill(done, total);
                     }
                 }
+                // After the last thing on the first line; a task that wraps onto more lines has no room for it.
+                if (isGroup || textMax.Y - textMin.Y < lineH * 1.5f)
+                    ResetTag(node, new Vector2(ImGui.GetItemRectMax().X + Theme.Px(8), start.Y), wrapRight);
             }
 
             var rowBottom = Math.Max(start.Y + lineH, ImGui.GetItemRectMax().Y);
             var hovered = ImGui.IsWindowHovered(ImGuiHoveredFlags.AllowWhenBlockedByActiveItem)
-                && ImGui.IsMouseHoveringRect(start - new Vector2(4, 2), new Vector2(right + 4, rowBottom + 2));
+                && ImGui.IsMouseHoveringRect(start - Theme.Px(4, 2), new Vector2(right + Theme.Px(4), rowBottom + Theme.Px(2)));
 
             if (hovered && ImGui.IsMouseClicked(ImGuiMouseButton.Right))
                 OpenMenu(node, siblings);
@@ -349,16 +445,16 @@ namespace AetherTweaks.Windows
             // Buttons appear on hover (or while a delete is waiting to be confirmed).
             if (hovered || confirmDelete == node)
             {
-                ImGui.SetCursorScreenPos(new Vector2(right - iconsW, start.Y - 2));
+                ImGui.SetCursorScreenPos(new Vector2(right - iconsW, start.Y - Theme.Px(2)));
                 if (isGroup)
                 {
                     if (Widgets.IconButton("##add", FontAwesomeIcon.Plus, "Add inside this group"))
                         StartAdd(node, ChecklistKind.Task);
-                    ImGui.SameLine(0, 2);
+                    ImGui.SameLine(0, Theme.Px(2));
                 }
                 if (Widgets.IconButton("##edit", FontAwesomeIcon.Pen, "Edit"))
                     StartEdit(node);
-                ImGui.SameLine(0, 2);
+                ImGui.SameLine(0, Theme.Px(2));
                 DeleteButton(node, siblings);
             }
 
@@ -367,9 +463,9 @@ namespace AetherTweaks.Windows
             if (isGroup && !collapsed)
             {
                 foreach (var child in node.Children)
-                    DrawNode(child, node.Children, left + 22, right);
+                    DrawNode(child, node.Children, left + Theme.Px(22), right);
                 if (addTarget == node)
-                    DrawAddBox(node, left + 22, right, false);
+                    DrawAddBox(node, left + Theme.Px(22), right, false);
             }
 
             ImGui.PopID();
@@ -393,8 +489,8 @@ namespace AetherTweaks.Windows
                 ImGui.SetKeyboardFocusHere();
                 focusEdit = false;
             }
-            ImGui.SetNextItemWidth(Math.Max(120, width));
-            ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(6, 1));
+            ImGui.SetNextItemWidth(Math.Max(Theme.Px(120), width));
+            ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, Theme.Px(6, 1));
             var enter = ImGui.InputText("##edit", ref editText, 300, ImGuiInputTextFlags.EnterReturnsTrue | ImGuiInputTextFlags.AutoSelectAll);
             var left = ImGui.IsItemDeactivated();
             ImGui.PopStyleVar();
@@ -442,7 +538,7 @@ namespace AetherTweaks.Windows
                         addKind = kind;
                         focusAdd = true;
                     }
-                    ImGui.SameLine(0, 4);
+                    ImGui.SameLine(0, Theme.Px(4));
                 }
             }
 
@@ -458,11 +554,11 @@ namespace AetherTweaks.Windows
                     ChecklistKind.Note => "Add a note, then Enter (Esc to close)",
                     _ => "Add a group, then Enter (Esc to close)",
                 };
-            ImGui.SetNextItemWidth(Math.Max(120, right - ImGui.GetCursorScreenPos().X - 30));
-            ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(6, 2));
+            ImGui.SetNextItemWidth(Math.Max(Theme.Px(120), right - ImGui.GetCursorScreenPos().X - Theme.Px(30)));
+            ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, Theme.Px(6, 2));
             var enter = ImGui.InputTextWithHint("##addtext", hint, ref addText, 300, ImGuiInputTextFlags.EnterReturnsTrue);
             ImGui.PopStyleVar();
-            ImGui.SameLine(0, 4);
+            ImGui.SameLine(0, Theme.Px(4));
             var close = Widgets.IconButton("##closeadd", FontAwesomeIcon.Times, "Close");
 
             if (close || ImGui.IsKeyPressed(ImGuiKey.Escape))
@@ -496,7 +592,7 @@ namespace AetherTweaks.Windows
                 }
             }
             ImGui.PopID();
-            ImGui.Dummy(new Vector2(0, 2));
+            ImGui.Dummy(Theme.Px(0, 2));
         }
 
         // ------------------------------------------------------------------ context menu
@@ -515,8 +611,8 @@ namespace AetherTweaks.Windows
                 ImGui.OpenPopup("##checklistmenu");
                 openMenu = false;
             }
-            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(8, 8));
-            ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(8, 6));
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Theme.Px(8, 8));
+            ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, Theme.Px(8, 6));
             if (ImGui.BeginPopup("##checklistmenu"))
             {
                 var node = menuNode;
@@ -548,6 +644,17 @@ namespace AetherTweaks.Windows
                             pending.Add(() => node.Kind = ChecklistKind.Note);
                         if (node.Kind != ChecklistKind.Group && ImGui.MenuItem("Turn into group"))
                             pending.Add(() => node.Kind = ChecklistKind.Group);
+                    }
+
+                    if (node.Kind != ChecklistKind.Note)
+                    {
+                        ImGui.Separator();
+                        var what = node.Kind == ChecklistKind.Group ? "Untick everything inside" : "Untick it";
+                        if (ImGui.MenuItem($"{what}: never", node.Reset == ChecklistReset.Never, true)) SetReset(node, ChecklistReset.Never);
+                        if (ImGui.MenuItem($"{what}: every day", node.Reset == ChecklistReset.Daily, true)) SetReset(node, ChecklistReset.Daily);
+                        Widgets.Tip("At the game's daily reset (15:00 UTC), for dailies such as roulettes and beast tribe quests.");
+                        if (ImGui.MenuItem($"{what}: every week", node.Reset == ChecklistReset.Weekly, true)) SetReset(node, ChecklistReset.Weekly);
+                        Widgets.Tip("At the game's weekly reset (Tuesday 08:00 UTC), for weeklies such as Wondrous Tails and raid loot.");
                     }
 
                     if (node.Kind == ChecklistKind.Group)
@@ -610,8 +717,8 @@ namespace AetherTweaks.Windows
             var dl = ImGui.GetWindowDrawList();
             var text = $"{done}/{total}";
             var ts = ImGui.CalcTextSize(text);
-            var pad = new Vector2(7, 1);
-            var pos = ImGui.GetCursorScreenPos() + new Vector2(0, 1);
+            var pad = Theme.Px(7, 1);
+            var pos = ImGui.GetCursorScreenPos() + Theme.Px(0, 1);
             var complete = done == total;
             var size = ts + pad * 2;
             dl.AddRectFilled(pos, pos + size, Theme.U32(complete ? Theme.Good with { W = 0.18f } : Theme.AccentSoft), 999f);
@@ -627,7 +734,7 @@ namespace AetherTweaks.Windows
             var dl = ImGui.GetWindowDrawList();
             var text = kind.ToString();
             var ts = ImGui.CalcTextSize(text);
-            var size = new Vector2(ts.X + 14, ImGui.GetTextLineHeight() + 4);
+            var size = new Vector2(ts.X + Theme.Px(14), ImGui.GetTextLineHeight() + Theme.Px(4));
             var pos = ImGui.GetCursorScreenPos();
             var clicked = ImGui.InvisibleButton($"##kind{text}", size);
             var hovered = ImGui.IsItemHovered();

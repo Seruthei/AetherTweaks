@@ -47,5 +47,15 @@ public abstract class Tweak : IDisposable
         Enabled = false;
     }
 
+    /// <summary>
+    /// For a tweak that broke halfway through switching on: undoes whatever it did get done.
+    /// OnDisable has to cope with that anyway, since it removes things whether or not they were added.
+    /// </summary>
+    internal void CleanUp()
+    {
+        if (Enabled) return;
+        OnDisable();
+    }
+
     public void Dispose() => Disable();
 }

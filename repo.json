@@ -3,7 +3,7 @@
     "Author":  "AetherTweaks contributors",
     "Name":  "AetherTweaks",
     "InternalName":  "AetherTweaks",
-    "AssemblyVersion":  "0.17.1.0",
+    "AssemblyVersion":  "0.18.0.0",
     "Punchline":  "A grab-bag of small UI and quality-of-life tweaks.",
     "Description":  "A collection of small, individually toggleable tweaks, plus a checklist planner and a duty/quest completion tracker. Open with /aethertweaks or /atweaks.",
     "ApplicableVersion":  "any",
@@ -18,6 +18,9 @@
     "IsTestingExclusive":  false,
     "DownloadLinkInstall":  "https://raw.githubusercontent.com/Seruthei/AetherTweaks/main/download/latest.zip",
     "DownloadLinkUpdate":  "https://raw.githubusercontent.com/Seruthei/AetherTweaks/main/download/latest.zip",
-    "DownloadLinkTesting":  "https://raw.githubusercontent.com/Seruthei/AetherTweaks/main/download/latest.zip"
+    "DownloadLinkTesting":  "https://raw.githubusercontent.com/Seruthei/AetherTweaks/main/download/latest.zip",
+    "Changelog":  "New\n- BiS Checker: the upgrade panel now also looks in your armoury chest, not just your inventory. There\u0027s a setting to turn that off.\n- Checklists: right-click a task or group to have it untick by itself at the daily or weekly reset.\n- Desynthesis XP Highlight now works without Simple Tweaks.\n- Search also finds settings. Type \"colour\" and every tweak with a colour setting shows up, with its settings opened.\n\nOther game languages\nEquipping gear on retainers, Split Stack Into Singles, the Character window tab and Auto-Retry Compare Prices now use the game\u0027s own words, so they no longer need the game in English. This is untested in German, French and Japanese, so please say if something doesn\u0027t work.\n\nFixes\n- Retainers and Free Company buff times are now kept per character. Before, an alt saw your main\u0027s.\n- A tweak that fails to switch on now tells you, and cleans up after itself.\n- Less work every frame from Free Company Buff Timer, Registered Item Marks and the Completion page.\n- The Checklists and Completion pages follow your UI scale.",
+    "LastUpdate":  1796701598,
+    "IconUrl":  "https://raw.githubusercontent.com/Seruthei/AetherTweaks/main/images/icon.png"
 }
 ]

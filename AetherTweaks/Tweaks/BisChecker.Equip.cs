@@ -279,10 +279,10 @@ public sealed partial class BisChecker
                     {
                         menuSeen = true;
                         // Only a finished venture has this exact entry; a running one shows when it will be done instead.
-                        if (reportsOpened < 3 && SelectEntry("venture report. (Complete)")) { reportsOpened++; break; }
+                        if (reportsOpened < 3 && SelectEntry("venture report. (Complete)", 2385)) { reportsOpened++; break; }
                         equipStatus = $"Opening {who}'s gear";
                     }
-                    if (!SelectEntry(right ? "attributes and gear" : "Quit"))
+                    if (!(right ? SelectEntry("attributes and gear", 2388, 2389) : SelectEntry("Quit", 2383)))
                         throw new EquipStop($"the retainer menu has no \"{(right ? "View retainer attributes and gear" : "Quit")}\" entry");
                     break;
                 case At.Gear: CloseRetainerGear(); break;
@@ -315,7 +315,7 @@ public sealed partial class BisChecker
                 case At.Talk: ClickTalk(); break;
                 case At.Report: throw new EquipStop("a venture report is open, so close that first");
                 case At.Menu:
-                    if (!SelectEntry("Quit")) throw new EquipStop("the retainer menu has no \"Quit\" entry");
+                    if (!SelectEntry("Quit", 2383)) throw new EquipStop("the retainer menu has no \"Quit\" entry");
                     break;
                 case At.Gear: CloseRetainerGear(); break;
                 case At.Bags: CloseRetainerBags(); break;
@@ -725,8 +725,11 @@ public sealed partial class BisChecker
         return false;
     }
 
-    /// <summary>Picks the first entry of the open menu containing the text.</summary>
-    private static unsafe bool SelectEntry(string text)
+    /// <summary>
+    /// Picks the first entry of the open menu containing the text: the English words, or what the game calls
+    /// it in its own language (rows of the Addon sheet).
+    /// </summary>
+    private static unsafe bool SelectEntry(string text, params uint[] rows)
     {
         var a = (AddonSelectString*)VisibleAddon("SelectString");
         if (a == null) return false;
@@ -734,7 +737,7 @@ public sealed partial class BisChecker
         for (var i = 0; i < menu->EntryCount; i++)
         {
             var label = MemoryHelper.ReadSeStringNullTerminated((nint)menu->EntryNames[i].Value).TextValue;
-            if (!label.Contains(text, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!GameText.Has(label, text, rows)) continue;
             var v = stackalloc AtkValue[1];
             v[0] = new AtkValue { Type = AtkValueType.Int, Int = i };
             a->AtkUnitBase.FireCallback(1, v, true);

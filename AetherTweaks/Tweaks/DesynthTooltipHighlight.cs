@@ -15,8 +15,8 @@ namespace AetherTweaks.Tweaks;
 /// item would give desynthesis experience, i.e. when your skill (in brackets) is below the item's
 /// level + 50. Same idea as the coloured desynthesis window, but straight from your inventory.
 ///
-/// The "(218)" skill number comes from another plugin's tooltip tweak; this reads whatever the
-/// tooltip shows, so that needs to stay enabled.
+/// The "(218)" skill number is added by Simple Tweaks. Where that plugin isn't running, the tooltip only has
+/// the item's number, so your skill is read from the game instead and that one number is coloured.
 /// </summary>
 public sealed unsafe class DesynthTooltipHighlight : Tweak
 {
@@ -33,11 +33,43 @@ public sealed unsafe class DesynthTooltipHighlight : Tweak
         public bool ColorNoGain { get; set; } = false;
         public int NoGainColor { get; set; } = 45;
 
-        /// <summary>The label to look for. Change only if your game isn't in English.</summary>
-        public string Label { get; set; } = "Desynthesizable:";
+        /// <summary>The label to look for. Left at this, it's looked up in the game's language.</summary>
+        public string Label { get; set; } = DefaultLabel;
     }
 
     private const string TooltipAddon = "ItemDetail";
+    private const string DefaultLabel = "Desynthesizable:";
+
+    /// <summary>The label as the tooltip shows it: the game's own (Addon row 1659) unless you set another.</summary>
+    private string Label =>
+        S.Label == DefaultLabel && GameText.Addon(1659) is { Length: > 0 } local ? local : S.Label;
+
+    private DateTime simpleTweaksCheckedAt;
+    private bool simpleTweaks;
+
+    /// <summary>Simple Tweaks is running, so it may still be about to add your skill to the tooltip. Looked up every few seconds.</summary>
+    private bool SimpleTweaksRunning
+    {
+        get
+        {
+            if (DateTime.UtcNow - simpleTweaksCheckedAt < TimeSpan.FromSeconds(5)) return simpleTweaks;
+            simpleTweaksCheckedAt = DateTime.UtcNow;
+            try { simpleTweaks = Services.PluginInterface.InstalledPlugins.Any(p => p.IsLoaded && p.InternalName == "SimpleTweaksPlugin"); }
+            catch { simpleTweaks = false; }
+            return simpleTweaks;
+        }
+    }
+
+    /// <summary>Your desynthesis skill for the item under the mouse, or null when that can't be told.</summary>
+    private static double? OwnSkill()
+    {
+        var hovered = Services.GameGui.HoveredItem;
+        if (hovered == 0 || hovered >= 2_000_000) return null; // nothing, or a key item
+        var id = (uint)(hovered % 500_000);                    // without the HQ / collectable marks
+        if (!Services.Data.GetExcelSheet<Lumina.Excel.Sheets.Item>().TryGetRow(id, out var item)) return null;
+        if (item.Desynth == 0 || item.ClassJobRepair.ValueNullable is not { } job || job.RowId == 0) return null;
+        return Services.PlayerState.GetDesynthesisLevel(job);
+    }
 
     public override string Key => "DesynthTooltipHighlight";
     public override string Name => "Desynthesis XP Highlight";
@@ -72,7 +104,7 @@ public sealed unsafe class DesynthTooltipHighlight : Tweak
         if (addon == null || !addon->IsVisible) return;
         try
         {
-            var labelBytes = System.Text.Encoding.UTF8.GetBytes(S.Label);
+            var labelBytes = System.Text.Encoding.UTF8.GetBytes(Label);
             ProcessNodes(&addon->UldManager, labelBytes, 0);
         }
         catch (Exception ex)
@@ -126,13 +158,24 @@ public sealed unsafe class DesynthTooltipHighlight : Tweak
         // e.g. "Desynthesizable: 136 (182) (Carpenter)". Only act once the "(182)" skill part is there:
         // it's added by Simple Tweaks, which rewrites the game's plain "136.00", and colouring before that
         // stops Simple Tweaks from recognising the text (v0.11.2 lost the skill number that way).
-        var match = Regex.Match(plain, Regex.Escape(S.Label) + @"\s*(?<item>\d+(?:\.\d+)?)\s*\((?<skill>\d+(?:\.\d+)?)\)");
-        if (!match.Success) return null;
-
         var inv = System.Globalization.CultureInfo.InvariantCulture;
         var num = System.Globalization.NumberStyles.Float;
+        double skill;
+        var match = Regex.Match(plain, Regex.Escape(Label) + @"\s*(?<item>\d+(?:\.\d+)?)\s*\((?<skill>\d+(?:\.\d+)?)\)");
+        if (match.Success)
+        {
+            if (!double.TryParse(match.Groups["skill"].Value, num, inv, out skill)) return null;
+        }
+        else
+        {
+            // No skill number in the tooltip. With Simple Tweaks running it may be on its way, so wait for
+            // it; without, nobody is going to add it, so take your skill from the game.
+            if (SimpleTweaksRunning) return null;
+            match = Regex.Match(plain, Regex.Escape(Label) + @"\s*(?<item>\d+(?:\.\d+)?)");
+            if (!match.Success || OwnSkill() is not { } own) return null;
+            skill = own;
+        }
         if (!double.TryParse(match.Groups["item"].Value, num, inv, out var itemLevel)) return null;
-        if (!double.TryParse(match.Groups["skill"].Value, num, inv, out var skill)) return null;
 
         var gives = skill < itemLevel + S.Range;
         if (!gives && !S.ColorNoGain) return null;
@@ -178,5 +221,6 @@ public sealed unsafe class DesynthTooltipHighlight : Tweak
         f.Toggle("Also colour when it gives no XP", S.ColorNoGain, v => S.ColorNoGain = v);
         if (S.ColorNoGain) f.Number("Colour when it gives no XP", S.NoGainColor, v => S.NoGainColor = v, 1, 1000, sub: true);
         f.Note("Colours are game UI colour numbers (17 = red, 45 = green by default). Hover an item to preview.");
+        f.Note("With Simple Tweaks' desynthesis tooltip on, both numbers are coloured. Without Simple Tweaks, the item's number is.");
     }
 }

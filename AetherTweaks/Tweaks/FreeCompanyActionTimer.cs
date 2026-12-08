@@ -36,7 +36,11 @@ public sealed unsafe class FreeCompanyActionTimer : Tweak
     [Serializable]
     public class Settings
     {
+        /// <summary>From before times were kept per character. Handed to the first character that logs in.</summary>
         public Dictionary<string, Known> Actions { get; set; } = new();
+
+        /// <summary>What's known for each of your characters (by content id): they can be in different Free Companies.</summary>
+        public Dictionary<ulong, Dictionary<string, Known>> ByCharacter { get; set; } = new();
         public int TimerColor { get; set; } = 45; // green-ish UI colour
 
         /// <summary>Also show the time under the buff icon, like the game does for food.</summary>
@@ -56,7 +60,32 @@ public sealed unsafe class FreeCompanyActionTimer : Tweak
     public override bool HasSettings => true;
 
     private Settings S => Config.FreeCompanyActionTimer;
-    private DateTime nextScan = DateTime.MinValue;
+    private DateTime nextScan = DateTime.MinValue, nextLook = DateTime.MinValue;
+
+    private static readonly Dictionary<string, Known> Nobody = new();
+
+    /// <summary>The times known for the character that's logged in. Empty, and not kept, when nobody is.</summary>
+    private Dictionary<string, Known> Actions
+    {
+        get
+        {
+            var id = Services.PlayerState.ContentId;
+            if (id == 0)
+            {
+                if (Nobody.Count > 0) Nobody.Clear();
+                return Nobody;
+            }
+            if (S.ByCharacter.TryGetValue(id, out var mine)) return mine;
+            mine = S.ByCharacter[id] = new Dictionary<string, Known>();
+            if (S.Actions.Count > 0)
+            {
+                foreach (var (name, known) in S.Actions) mine[name] = known;
+                S.Actions.Clear();
+                Config.Save();
+            }
+            return mine;
+        }
+    }
 
     /// <summary>The game's status bar windows (one, or three when split into buffs/debuffs/other).</summary>
     private static readonly string[] StatusBars = { "_Status", "_StatusCustom0", "_StatusCustom1", "_StatusCustom2" };
@@ -68,6 +97,7 @@ public sealed unsafe class FreeCompanyActionTimer : Tweak
     {
         Services.Framework.Update += OnUpdate;
         Services.Chat.ChatMessage += OnChat;
+        Services.Chat.LogMessage += OnLogMessage;
         foreach (var bar in StatusBars)
             Services.AddonLifecycle.RegisterListener(AddonEvent.PreDraw, bar, OnStatusBarDraw);
     }
@@ -76,6 +106,7 @@ public sealed unsafe class FreeCompanyActionTimer : Tweak
     {
         Services.Framework.Update -= OnUpdate;
         Services.Chat.ChatMessage -= OnChat;
+        Services.Chat.LogMessage -= OnLogMessage;
         foreach (var bar in StatusBars)
             Services.AddonLifecycle.UnregisterListener(AddonEvent.PreDraw, bar, OnStatusBarDraw);
         foreach (var name in tooltipHooks)
@@ -93,9 +124,12 @@ public sealed unsafe class FreeCompanyActionTimer : Tweak
         var now = DateTime.UtcNow;
         try
         {
-            // Every frame: tooltips (so the timer is there as soon as the tooltip appears).
+            // Four times a second: look for tooltip windows we haven't hooked yet. Going through every open
+            // window each frame was wasted work, since a tooltip window only has to be found once.
             // Tooltips: edit them right before they're drawn (after the game's own update), otherwise the
             // game resets the text every other frame and it flickers. Hook each tooltip window we find.
+            if (now < nextLook) return;
+            nextLook = now + TimeSpan.FromMilliseconds(250);
             var windows = VisibleWindowsRaw();
             foreach (var (name, _) in windows)
             {
@@ -114,7 +148,7 @@ public sealed unsafe class FreeCompanyActionTimer : Tweak
                 if (!name.StartsWith("FreeCompany", StringComparison.OrdinalIgnoreCase)) continue;
                 ScanRows(&((AtkUnitBase*)ptr)->UldManager, now, 0);
                 if (S.Debug && debugSeen.Add("fc:" + name))
-                    Services.Chat.Print($"[AetherTweaks] FC window open: {name}. Known actions: {string.Join(", ", S.Actions.Keys)}{(S.Actions.Count == 0 ? "none (no name+time rows found)" : "")}");
+                    Services.Chat.Print($"[AetherTweaks] FC window open: {name}. Known actions: {string.Join(", ", Actions.Keys)}{(Actions.Count == 0 ? "none (no name+time rows found)" : "")}");
             }
 
             // Forget debug "seen" markers for windows that closed, so reopening prints again.
@@ -144,7 +178,8 @@ public sealed unsafe class FreeCompanyActionTimer : Tweak
 
 
 
-    private static readonly Regex TimeText = new(@"^\s*(?:(?<h>\d+)\s*h)?\s*(?:(?<m>\d+)\s*m)?\s*$", RegexOptions.IgnoreCase);
+    /// <summary>"23h", "45m" or "1h 5m", and how the other game languages are expected to write it (Std./Min., 時間/分).</summary>
+    private static readonly Regex TimeText = new(@"^\s*(?:(?<h>\d+)\s*(?:h|std\.?|時間))?\s*(?:(?<m>\d+)\s*(?:min\.?|m|分))?\s*$", RegexOptions.IgnoreCase);
 
     /// <summary>Rows in the Actions list hold [name, time]; only active actions have a time.</summary>
     private void ScanRows(AtkUldManager* uld, DateTime now, int depth)
@@ -201,7 +236,7 @@ public sealed unsafe class FreeCompanyActionTimer : Tweak
         var lo = now + shown;
         var hi = now + shown + precision;
 
-        if (S.Actions.TryGetValue(name, out var k) && k.Latest >= lo && k.Earliest <= hi)
+        if (Actions.TryGetValue(name, out var k) && k.Latest >= lo && k.Earliest <= hi)
         {
             // Overlaps what we knew: narrow it down.
             var nlo = k.Earliest > lo ? k.Earliest : lo;
@@ -212,7 +247,7 @@ public sealed unsafe class FreeCompanyActionTimer : Tweak
         }
         else
         {
-            S.Actions[name] = new Known { Earliest = lo, Latest = hi };
+            Actions[name] = new Known { Earliest = lo, Latest = hi };
         }
         Config.Save();
     }
@@ -236,14 +271,48 @@ public sealed unsafe class FreeCompanyActionTimer : Tweak
             // the exact start. Other company-action messages (e.g. when you change worlds) are ignored, and
             // chat never deletes a saved time; it simply expires after 24 hours.
             if (!text.Contains("You activated", StringComparison.OrdinalIgnoreCase)) return;
-            var now = DateTime.UtcNow;
-            S.Actions[name] = new Known { Earliest = now + Duration, Latest = now + Duration };
-            Config.Save();
+            Started(name);
         }
         catch (Exception ex)
         {
             Services.Log.Error(ex, "[FreeCompanyActionTimer] Error reading chat");
         }
+    }
+
+    /// <summary>The game's own message for "you started a company action" (the LogMessage sheet), in any language.</summary>
+    private const uint StartedMessage = 3128;
+
+    /// <summary>
+    /// The same thing without reading the words, so it works in every game language: the game says which
+    /// message it's showing and which action it's about.
+    /// </summary>
+    private void OnLogMessage(Dalamud.Game.Chat.ILogMessage message)
+    {
+        try
+        {
+            if (message.LogMessageId != StartedMessage) return;
+            string? name = null;
+            for (var i = 0; i < message.ParameterCount && name == null; i++)
+            {
+                if (message.TryGetStringParameter(i, out var text)) name = CleanName(text.ExtractText());
+                else if (message.TryGetIntParameter(i, out var row) && row > 0
+                         && Services.Data.GetExcelSheet<Lumina.Excel.Sheets.CompanyAction>().TryGetRow((uint)row, out var action))
+                    name = CleanName(action.Name.ExtractText());
+                if (name != null && IconsFor(name).Count == 0) name = null;
+            }
+            if (name != null) Started(name);
+        }
+        catch (Exception ex)
+        {
+            Services.Log.Error(ex, "[FreeCompanyActionTimer] Error reading the game's message");
+        }
+    }
+
+    private void Started(string name)
+    {
+        var now = DateTime.UtcNow;
+        Actions[name] = new Known { Earliest = now + Duration, Latest = now + Duration };
+        Config.Save();
     }
 
     private static readonly Regex Tier = new(@"\s+I{1,3}$");
@@ -262,16 +331,16 @@ public sealed unsafe class FreeCompanyActionTimer : Tweak
     private void PruneExpired(DateTime now)
     {
         // Drop anything that isn't a real buff name (cleans up bad entries from older versions).
-        var bogus = S.Actions.Keys.Where(k => CleanName(k) != k || IconsFor(k).Count == 0).ToList();
+        var bogus = Actions.Keys.Where(k => CleanName(k) != k || IconsFor(k).Count == 0).ToList();
         if (bogus.Count > 0)
         {
-            foreach (var b in bogus) S.Actions.Remove(b);
+            foreach (var b in bogus) Actions.Remove(b);
             Config.Save();
         }
 
-        var gone = S.Actions.Where(kv => kv.Value.Latest < now).Select(kv => kv.Key).ToList();
+        var gone = Actions.Where(kv => kv.Value.Latest < now).Select(kv => kv.Key).ToList();
         if (gone.Count == 0) return;
-        foreach (var g in gone) S.Actions.Remove(g);
+        foreach (var g in gone) Actions.Remove(g);
         Config.Save();
     }
 
@@ -307,7 +376,7 @@ public sealed unsafe class FreeCompanyActionTimer : Tweak
 
     private bool TryInNodes(AtkUldManager* uld, int depth)
     {
-        if (uld == null || depth > 2 || S.Actions.Count == 0) return false;
+        if (uld == null || depth > 2 || Actions.Count == 0) return false;
         for (var i = 0; i < uld->NodeListCount; i++)
         {
             var node = uld->NodeList[i];
@@ -354,13 +423,13 @@ public sealed unsafe class FreeCompanyActionTimer : Tweak
         var plain = SeString.Parse(current).TextValue;
         if (plain.Contains(Marker)) return true; // already added
         var firstLine = plain.Split('\n')[0].Trim();
-        if (!S.Actions.TryGetValue(firstLine, out var known))
+        if (!Actions.TryGetValue(firstLine, out var known))
         {
             // Names can differ slightly (e.g. "Jackpot" vs "Jackpot II"); accept a known name at the start.
-            var hit = S.Actions.Keys.FirstOrDefault(k => firstLine.StartsWith(k, StringComparison.OrdinalIgnoreCase));
+            var hit = Actions.Keys.FirstOrDefault(k => firstLine.StartsWith(k, StringComparison.OrdinalIgnoreCase));
             if (hit == null) return false;
             firstLine = plain.Substring(0, hit.Length);
-            known = S.Actions[hit];
+            known = Actions[hit];
         }
 
         var now = DateTime.UtcNow;
@@ -477,7 +546,7 @@ public sealed unsafe class FreeCompanyActionTimer : Tweak
 
     private void OnStatusBarDraw(AddonEvent type, AddonArgs args)
     {
-        if (!S.ShowUnderIcon || S.Actions.Count == 0) return;
+        if (!S.ShowUnderIcon || Actions.Count == 0) return;
         var addon = (AtkUnitBase*)args.Addon.Address;
         if (addon == null || !addon->IsVisible) return;
         var seen = S.Debug ? new List<string>() : null;
@@ -487,7 +556,7 @@ public sealed unsafe class FreeCompanyActionTimer : Tweak
             var now = DateTime.UtcNow;
             // icon id -> label, for every known FC action
             var labels = new Dictionary<uint, string>();
-            foreach (var (name, k) in S.Actions)
+            foreach (var (name, k) in Actions)
             {
                 var label = ShortRemaining(k, now);
                 if (label == null) continue;
@@ -543,7 +612,7 @@ public sealed unsafe class FreeCompanyActionTimer : Tweak
 
         if (seen != null)
         {
-            var expected = string.Join(", ", S.Actions.Keys.Select(n => $"{n}={string.Join("/", IconsFor(n))}"));
+            var expected = string.Join(", ", Actions.Keys.Select(n => $"{n}={string.Join("/", IconsFor(n))}"));
             var line = $"{args.AddonName}: icons [{string.Join(", ", seen)}]; looking for {expected}";
             if (!lastStatusDebug.TryGetValue(args.AddonName, out var prev) || prev != line)
             {
@@ -638,10 +707,10 @@ public sealed unsafe class FreeCompanyActionTimer : Tweak
     public override void DrawSettings(SettingsForm f)
     {
         var now = DateTime.UtcNow;
-        if (S.Actions.Count == 0)
+        if (Actions.Count == 0)
             f.Note("No FC actions known yet. Open the Free Company window, go to Actions, and it'll learn the times.", Theme.Accent);
         else
-            foreach (var (name, k) in S.Actions.OrderBy(kv => kv.Key))
+            foreach (var (name, k) in Actions.OrderBy(kv => kv.Key))
                 f.Note($"{name}: {FormatRemaining(k, now) ?? "expired"} left", Theme.TextMuted);
 
         f.Number("Timer colour", S.TimerColor, v => S.TimerColor = v, 1, 1000, "A game UI colour number.");
@@ -654,7 +723,7 @@ public sealed unsafe class FreeCompanyActionTimer : Tweak
         f.Custom("forget learned times", () =>
         {
             if (!Widgets.ConfirmButton("Forget learned times")) return false;
-            S.Actions.Clear();
+            Actions.Clear();
             return true;
         });
         f.Note("\"~\" means estimated: the FC window only shows whole hours. Each time you open its Actions page, the estimate gets tighter.");

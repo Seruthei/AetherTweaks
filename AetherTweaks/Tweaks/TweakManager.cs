@@ -39,11 +39,14 @@ public sealed class TweakManager : IDisposable
             TryEnable(tweak);
     }
 
-    public void SetEnabled(Tweak tweak, bool enabled)
+    /// <summary>Switches a tweak on or off and remembers it. False when it couldn't be switched on.</summary>
+    public bool SetEnabled(Tweak tweak, bool enabled)
     {
+        var worked = true;
         if (enabled)
         {
-            if (TryEnable(tweak)) Config.EnabledTweaks.Add(tweak.Key);
+            worked = TryEnable(tweak);
+            if (worked) Config.EnabledTweaks.Add(tweak.Key);
         }
         else
         {
@@ -51,6 +54,7 @@ public sealed class TweakManager : IDisposable
             Config.EnabledTweaks.Remove(tweak.Key);
         }
         Config.Save();
+        return worked;
     }
 
     private static bool TryEnable(Tweak tweak)
@@ -63,7 +67,9 @@ public sealed class TweakManager : IDisposable
         catch (Exception ex)
         {
             Services.Log.Error(ex, $"Failed to enable tweak {tweak.Name}");
-            TryDisable(tweak);
+            // It isn't marked as on, so Disable would do nothing: undo the half that did happen.
+            try { tweak.CleanUp(); }
+            catch (Exception undo) { Services.Log.Error(undo, $"Failed to clean up after tweak {tweak.Name}"); }
             return false;
         }
     }

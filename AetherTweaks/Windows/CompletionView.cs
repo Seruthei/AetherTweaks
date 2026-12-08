@@ -58,9 +58,10 @@ namespace AetherTweaks.Windows
         private readonly Dictionary<string, bool?> game = new();
         private readonly HashSet<string> journal = new(); // quests you've accepted (in your journal now)
         private HashSet<int> started = new() { 0 };
-        private DateTime nextRefresh;
+        private DateTime lastRefresh;
+        private bool stale = true; // something changed that the counts depend on
         private bool loggedIn;
-        private int leftCount;
+        private int leftCount, dutiesLeft, questsLeft, inProgressCount;
 
         private string search = string.Empty;
         private CompletionEntry? menuEntry;
@@ -74,17 +75,20 @@ namespace AetherTweaks.Windows
         {
             get
             {
-                Refresh();
+                // Only the sidebar number is wanted here, so asking the game about every duty and quest can wait.
+                Refresh(30);
                 return leftCount;
             }
         }
 
         // ------------------------------------------------------------------ the game's state
 
-        private void Refresh()
+        /// <summary>Asks the game again and recounts, if what we have is older than this or something changed.</summary>
+        private void Refresh(double seconds)
         {
-            if (DateTime.UtcNow < nextRefresh) return;
-            nextRefresh = DateTime.UtcNow.AddSeconds(3);
+            if (!stale && DateTime.UtcNow < lastRefresh.AddSeconds(seconds)) return;
+            lastRefresh = DateTime.UtcNow;
+            stale = false;
             loggedIn = Services.ClientState.IsLoggedIn;
             game.Clear();
             journal.Clear();
@@ -106,9 +110,11 @@ namespace AetherTweaks.Windows
                 }
             }
 
-            leftCount = 0;
-            foreach (var e in CompletionCatalogue.Duties.Concat(CompletionCatalogue.Quests))
-                if (InFilters(e) && !Done(e)) leftCount++;
+            // Counted here, once, and not every frame while the page is open.
+            dutiesLeft = CompletionCatalogue.Duties.Count(e => InFilters(e) && !Done(e));
+            questsLeft = CompletionCatalogue.Quests.Count(e => InFilters(e) && !Done(e));
+            leftCount = dutiesLeft + questsLeft;
+            inProgressCount = CompletionCatalogue.Duties.Concat(CompletionCatalogue.Quests).Count(e => InFilters(e) && InProgress(e));
         }
 
         private bool Done(CompletionEntry e)
@@ -123,7 +129,7 @@ namespace AetherTweaks.Windows
             if (g == done || (g == null && !done)) Data.Overrides.Remove(e.Key);
             else Data.Overrides[e.Key] = done;
             dirty = true;
-            nextRefresh = DateTime.MinValue;
+            stale = true;
         }
 
         private HashSet<int> ShownExpansions => Data.AutoExpansions ? started : Data.Expansions;
@@ -154,9 +160,9 @@ namespace AetherTweaks.Windows
         public void Draw(float width, string searchText)
         {
             search = searchText.Trim();
-            Refresh();
+            Refresh(3);
 
-            ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(8, 5));
+            ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, Theme.Px(8, 5));
             var left = ImGui.GetCursorScreenPos().X;
             var right = left + width;
 
@@ -200,13 +206,13 @@ namespace AetherTweaks.Windows
             var y = ImGui.GetCursorScreenPos().Y;
             Widgets.Heading("Completion");
             ImGui.SameLine();
-            ImGui.SetCursorScreenPos(new Vector2(ImGui.GetCursorScreenPos().X, y + 3));
+            ImGui.SetCursorScreenPos(new Vector2(ImGui.GetCursorScreenPos().X, y + Theme.Px(3)));
             ImGui.PushStyleColor(ImGuiCol.Text, Theme.TextFaint);
             ImGui.TextUnformatted(leftCount == 0 ? "all done!" : $"{leftCount} left to do");
             ImGui.PopStyleColor();
 
             const string toggleLabel = "Hide done";
-            var toggleW = Widgets.ToggleWidth + 8 + ImGui.CalcTextSize(toggleLabel).X;
+            var toggleW = Widgets.ToggleWidth + Theme.Px(8) + ImGui.CalcTextSize(toggleLabel).X;
             ImGui.SetCursorScreenPos(new Vector2(right - toggleW, y));
             var hide = Data.HideDone;
             if (Widgets.ToggleRow(toggleLabel, ref hide))
@@ -214,29 +220,26 @@ namespace AetherTweaks.Windows
                 Data.HideDone = hide;
                 dirty = true;
             }
-            ImGui.SetCursorScreenPos(new Vector2(left, y + ImGui.GetFrameHeight() + 8));
+            ImGui.SetCursorScreenPos(new Vector2(left, y + ImGui.GetFrameHeight() + Theme.Px(8)));
         }
 
         private void DrawFilters(float left)
         {
             // Tabs
-            var dutiesLeft = CompletionCatalogue.Duties.Count(e => InFilters(e) && !Done(e));
-            var questsLeft = CompletionCatalogue.Quests.Count(e => InFilters(e) && !Done(e));
             if (Pill($"Duties  ·  {dutiesLeft} left", Data.Tab == 0, "tab0")) { Data.Tab = 0; dirty = true; }
-            ImGui.SameLine(0, 6);
+            ImGui.SameLine(0, Theme.Px(6));
             if (Pill($"Quests  ·  {questsLeft} left", Data.Tab == 1, "tab1")) { Data.Tab = 1; dirty = true; }
 
-            ImGui.SameLine(0, 18);
-            var inProgress = CompletionCatalogue.Duties.Concat(CompletionCatalogue.Quests).Count(e => InFilters(e) && InProgress(e));
-            if (Pill($"In progress only ({inProgress})", Data.OnlyInProgress, "inprog")) { Data.OnlyInProgress = !Data.OnlyInProgress; dirty = true; }
+            ImGui.SameLine(0, Theme.Px(18));
+            if (Pill($"In progress only ({inProgressCount})", Data.OnlyInProgress, "inprog")) { Data.OnlyInProgress = !Data.OnlyInProgress; dirty = true; }
             Widgets.Tip("Quests in your journal, plus anything you've flagged as in progress.");
             if (Data.Hidden.Count > 0)
             {
-                ImGui.SameLine(0, 6);
+                ImGui.SameLine(0, Theme.Px(6));
                 if (Pill($"Show hidden ({Data.Hidden.Count})", Data.ShowHidden, "showhidden")) { Data.ShowHidden = !Data.ShowHidden; dirty = true; }
                 Widgets.Tip("Things you've put away for later. Shown greyed out so you can bring them back.");
             }
-            ImGui.Dummy(new Vector2(0, 2));
+            ImGui.Dummy(Theme.Px(0, 2));
 
             // Expansions
             Label("Expansions");
@@ -244,13 +247,13 @@ namespace AetherTweaks.Windows
             {
                 Data.AutoExpansions = true;
                 dirty = true;
-                nextRefresh = DateTime.MinValue;
+                stale = true;
             }
             Widgets.Tip("Show the expansions whose main story you've started.");
             var shown = ShownExpansions;
             for (var x = 0; x < CompletionCatalogue.ExpansionShort.Length; x++)
             {
-                ImGui.SameLine(0, 4);
+                ImGui.SameLine(0, Theme.Px(4));
                 if (Pill(CompletionCatalogue.ExpansionShort[x], shown.Contains(x), "exp" + x))
                 {
                     var set = new HashSet<int>(shown);
@@ -258,7 +261,7 @@ namespace AetherTweaks.Windows
                     Data.Expansions = set;
                     Data.AutoExpansions = false;
                     dirty = true;
-                    nextRefresh = DateTime.MinValue;
+                    stale = true;
                 }
                 Widgets.Tip(CompletionCatalogue.ExpansionNames[x]);
             }
@@ -271,16 +274,15 @@ namespace AetherTweaks.Windows
                 {
                     Data.HideHighEnd = !Data.HideHighEnd;
                     dirty = true;
-                    nextRefresh = DateTime.MinValue;
+                    stale = true;
                 }
-                if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip("Savage and chaotic raids, extreme and unreal trials, and ultimates: the ones that need an organised group.");
-                ImGui.SameLine(0, 4);
+                Widgets.Tip("Savage and chaotic raids, extreme and unreal trials, and ultimates: the ones that need an organised group.");
+                ImGui.SameLine(0, Theme.Px(4));
                 if (Pill("Deep Dungeons", !Data.HideDeepDungeons, "deep"))
                 {
                     Data.HideDeepDungeons = !Data.HideDeepDungeons;
                     dirty = true;
-                    nextRefresh = DateTime.MinValue;
+                    stale = true;
                 }
             }
 
@@ -291,17 +293,17 @@ namespace AetherTweaks.Windows
                 var first = true;
                 foreach (var (id, name) in CompletionCatalogue.Sections)
                 {
-                    if (!first) ImGui.SameLine(0, 4);
+                    if (!first) ImGui.SameLine(0, Theme.Px(4));
                     first = false;
                     if (Pill(name, !Data.HiddenSections.Contains(id), "sec" + id))
                     {
                         if (!Data.HiddenSections.Remove(id)) Data.HiddenSections.Add(id);
                         dirty = true;
-                        nextRefresh = DateTime.MinValue;
+                        stale = true;
                     }
                 }
             }
-            ImGui.Dummy(new Vector2(0, 4));
+            ImGui.Dummy(Theme.Px(0, 4));
 
             void Label(string text)
             {
@@ -310,7 +312,7 @@ namespace AetherTweaks.Windows
                 ImGui.PushStyleColor(ImGuiCol.Text, Theme.TextFaint);
                 ImGui.TextUnformatted(text);
                 ImGui.PopStyleColor();
-                ImGui.SameLine(left - ImGui.GetWindowPos().X + ImGui.GetScrollX() + 84);
+                ImGui.SameLine(left - ImGui.GetWindowPos().X + ImGui.GetScrollX() + Theme.Px(84));
             }
         }
 
@@ -326,22 +328,22 @@ namespace AetherTweaks.Windows
             var collapsed = Data.CollapsedCards.Contains(cardKey) && !searching;
 
             ImGui.SetCursorScreenPos(new Vector2(left, y));
-            if (ImGui.InvisibleButton("##arrow", new Vector2(lineH, lineH + 2))) ToggleCard(cardKey);
-            ChecklistView.Arrow(new Vector2(left + lineH * 0.5f, y + lineH * 0.5f + 2), collapsed, ImGui.IsItemHovered() ? Theme.Text : Theme.TextMuted);
-            ImGui.SameLine(0, 6);
+            if (ImGui.InvisibleButton("##arrow", new Vector2(lineH, lineH + Theme.Px(2)))) ToggleCard(cardKey);
+            ChecklistView.Arrow(new Vector2(left + lineH * 0.5f, y + lineH * 0.5f + Theme.Px(2)), collapsed, ImGui.IsItemHovered() ? Theme.Text : Theme.TextMuted);
+            ImGui.SameLine(0, Theme.Px(6));
             Widgets.Heading(title, 1.08f, Theme.Text);
             if (ImGui.IsItemClicked()) ToggleCard(cardKey);
             if (ImGui.IsItemHovered()) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
-            ImGui.SameLine(0, 10);
+            ImGui.SameLine(0, Theme.Px(10));
             ChecklistView.ProgressPill(done, entries.Count);
-            ImGui.SetCursorScreenPos(new Vector2(left, y + lineH * 1.08f + 10));
+            ImGui.SetCursorScreenPos(new Vector2(left, y + lineH * 1.08f + Theme.Px(10)));
 
             if (!collapsed)
             {
                 var subs = entries.GroupBy(e => e.Sub).OrderBy(g => g.First().SubOrder).ThenBy(g => g.Key).ToList();
                 if (subs.Count == 1)
                 {
-                    foreach (var e in Sorted(subs[0])) DrawRow(e, left + 4, right);
+                    foreach (var e in Sorted(subs[0])) DrawRow(e, left + Theme.Px(4), right);
                 }
                 else
                 {
@@ -351,7 +353,7 @@ namespace AetherTweaks.Windows
                         var subDone = list.Count(Done);
                         if (Data.HideDone && subDone == list.Count) continue;
                         ImGui.PushID(sub.Key);
-                        DrawSub(cardKey + "|" + sub.Key, sub.Key, list, subDone, left + 4, right);
+                        DrawSub(cardKey + "|" + sub.Key, sub.Key, list, subDone, left + Theme.Px(4), right);
                         ImGui.PopID();
                     }
                 }
@@ -367,7 +369,7 @@ namespace AetherTweaks.Windows
             var open = Data.ExpandedSubs.Contains(key) || search.Length > 0;
 
             ImGui.SetCursorScreenPos(new Vector2(left, y));
-            var clicked = ImGui.InvisibleButton("##sub", new Vector2(right - left, lineH + 2));
+            var clicked = ImGui.InvisibleButton("##sub", new Vector2(right - left, lineH + Theme.Px(2)));
             var hovered = ImGui.IsItemHovered();
             if (hovered) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
             if (clicked)
@@ -376,14 +378,14 @@ namespace AetherTweaks.Windows
                 dirty = true;
             }
             var dl = ImGui.GetWindowDrawList();
-            ChecklistView.Arrow(new Vector2(left + lineH * 0.5f, y + lineH * 0.5f + 1), !open, hovered ? Theme.Text : Theme.TextMuted);
-            dl.AddText(new Vector2(left + lineH + 8, y + 1), Theme.U32(done == entries.Count ? Theme.TextMuted : Theme.Text), title);
-            ImGui.SetCursorScreenPos(new Vector2(left + lineH + 8 + ImGui.CalcTextSize(title).X + 10, y));
+            ChecklistView.Arrow(new Vector2(left + lineH * 0.5f, y + lineH * 0.5f + Theme.Px(1)), !open, hovered ? Theme.Text : Theme.TextMuted);
+            dl.AddText(new Vector2(left + lineH + Theme.Px(8), y + Theme.Px(1)), Theme.U32(done == entries.Count ? Theme.TextMuted : Theme.Text), title);
+            ImGui.SetCursorScreenPos(new Vector2(left + lineH + Theme.Px(8) + ImGui.CalcTextSize(title).X + Theme.Px(10), y));
             ChecklistView.ProgressPill(done, entries.Count);
-            ImGui.SetCursorScreenPos(new Vector2(left, y + lineH + 2 + ImGui.GetStyle().ItemSpacing.Y));
+            ImGui.SetCursorScreenPos(new Vector2(left, y + lineH + Theme.Px(2) + ImGui.GetStyle().ItemSpacing.Y));
 
             if (open)
-                foreach (var e in Sorted(entries)) DrawRow(e, left + 22, right);
+                foreach (var e in Sorted(entries)) DrawRow(e, left + Theme.Px(22), right);
         }
 
         /// <summary>In-progress things first, hidden ones last, otherwise by level.</summary>
@@ -404,13 +406,13 @@ namespace AetherTweaks.Windows
             var hidden = Data.Hidden.Contains(e.Key);
             var flagged = Data.InProgress.Contains(e.Key);
             var inProgress = InProgress(e);
-            var iconsW = 2 * (Widgets.IconSize + 2);
+            var iconsW = 2 * (Widgets.IconSize + Theme.Px(2));
 
             ImGui.SetCursorScreenPos(start);
             // The row's click area stops short of the flag / hide buttons on the right.
             var clicked = ImGui.InvisibleButton("##row", new Vector2(right - left - iconsW, lineH));
             var hovered = ImGui.IsItemHovered();
-            var rowHot = ImGui.IsMouseHoveringRect(start - new Vector2(4, 2), new Vector2(right + 4, start.Y + lineH + 2))
+            var rowHot = ImGui.IsMouseHoveringRect(start - Theme.Px(4, 2), new Vector2(right + Theme.Px(4), start.Y + lineH + Theme.Px(2)))
                          && ImGui.IsWindowHovered();
             if (clicked) Set(e, !done);
             if (rowHot && ImGui.IsMouseClicked(ImGuiMouseButton.Right))
@@ -418,23 +420,23 @@ namespace AetherTweaks.Windows
                 menuEntry = e;
                 openMenu = true;
             }
-            if (rowHot) dl.AddRectFilled(start - new Vector2(4, 1), new Vector2(right + 4, start.Y + lineH + 1), Theme.U32(Theme.FrameHover), 5f);
+            if (rowHot) dl.AddRectFilled(start - Theme.Px(4, 1), new Vector2(right + Theme.Px(4), start.Y + lineH + Theme.Px(1)), Theme.U32(Theme.FrameHover), 5f);
             if (inProgress)
-                dl.AddRectFilled(start - new Vector2(4, 1), new Vector2(start.X - 1, start.Y + lineH + 1), Theme.U32(ProgressColour), 2f);
+                dl.AddRectFilled(start - Theme.Px(4, 1), new Vector2(start.X - Theme.Px(1), start.Y + lineH + Theme.Px(1)), Theme.U32(ProgressColour), 2f);
 
             Widgets.CheckMark(start, lineH, done, hovered);
-            var textPos = new Vector2(left + lineH + 8, start.Y);
+            var textPos = new Vector2(left + lineH + Theme.Px(8), start.Y);
             var nameColour = hidden ? Theme.TextFaint with { W = 0.6f } : done ? Theme.TextFaint : Theme.Text;
             dl.AddText(textPos, Theme.U32(nameColour), e.Name);
             var nameW = ImGui.CalcTextSize(e.Name).X;
             if (done)
                 dl.AddLine(textPos + new Vector2(0, lineH * 0.55f), textPos + new Vector2(nameW, lineH * 0.55f), Theme.U32(Theme.TextFaint), 1f);
 
-            var tagX = textPos.X + nameW + 10;
+            var tagX = textPos.X + nameW + Theme.Px(10);
             void Tag(string text, Vector4 colour)
             {
                 dl.AddText(new Vector2(tagX, start.Y), Theme.U32(colour), text);
-                tagX += ImGui.CalcTextSize(text).X + 10;
+                tagX += ImGui.CalcTextSize(text).X + Theme.Px(10);
             }
             if (hidden) Tag("hidden for later", Theme.TextFaint);
             if (inProgress) Tag(flagged ? "in progress" : "in your journal", ProgressColour);
@@ -444,11 +446,11 @@ namespace AetherTweaks.Windows
             // Level on the right; flag and hide buttons take its place on hover.
             if (rowHot)
             {
-                ImGui.SetCursorScreenPos(new Vector2(right - iconsW + 4, start.Y - 3));
+                ImGui.SetCursorScreenPos(new Vector2(right - iconsW + Theme.Px(4), start.Y - Theme.Px(3)));
                 if (Widgets.IconButton("##flag", FontAwesomeIcon.Flag, flagged ? "Remove the in-progress flag" : "Flag as in progress",
                         flagged ? ProgressColour : null))
                     ToggleSet(Data.InProgress, e.Key);
-                ImGui.SameLine(0, 2);
+                ImGui.SameLine(0, Theme.Px(2));
                 if (Widgets.IconButton("##hide", hidden ? FontAwesomeIcon.Eye : FontAwesomeIcon.EyeSlash,
                         hidden ? "Bring it back" : "Hide for later (leaves the lists and counts)"))
                     ToggleSet(Data.Hidden, e.Key);
@@ -461,7 +463,7 @@ namespace AetherTweaks.Windows
             }
 
             if (hovered) // not while the mouse is on the flag / hide buttons (they have their own tips)
-                ImGui.SetTooltip(byHand
+                Widgets.Tooltip(byHand
                     ? "Click to change. Right-click for more (go back to the game's status, flag, hide)."
                     : "Click to mark it by hand if the game's check is wrong. Right-click for more.");
 
@@ -499,7 +501,7 @@ namespace AetherTweaks.Windows
                     {
                         Data.Overrides.Remove(e.Key);
                         dirty = true;
-                        nextRefresh = DateTime.MinValue;
+                        stale = true;
                     }
                 }
             }
@@ -510,7 +512,7 @@ namespace AetherTweaks.Windows
         {
             if (!set.Remove(key)) set.Add(key);
             dirty = true;
-            nextRefresh = DateTime.MinValue;
+            stale = true;
         }
 
         private void ToggleCard(string key)
@@ -523,7 +525,7 @@ namespace AetherTweaks.Windows
         {
             var dl = ImGui.GetWindowDrawList();
             var ts = ImGui.CalcTextSize(text);
-            var size = new Vector2(ts.X + 16, ImGui.GetFrameHeight());
+            var size = new Vector2(ts.X + Theme.Px(16), ImGui.GetFrameHeight());
             var pos = ImGui.GetCursorScreenPos();
             var clicked = ImGui.InvisibleButton("##pill" + id, size);
             var hovered = ImGui.IsItemHovered();

@@ -114,7 +114,7 @@ public sealed partial class BisChecker
 
         if (S.CheckRetainers)
         {
-            foreach (var (id, r) in S.Retainers.OrderBy(kv => kv.Value.Name))
+            foreach (var (id, r) in MyRetainers)
             {
                 if (r.ClassJob == 0 || !Wanted(item, r.ClassJob)) continue;
                 var items = r.Items;

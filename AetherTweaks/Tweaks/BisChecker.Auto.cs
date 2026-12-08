@@ -15,7 +15,7 @@ using AetherTweaks.UI;
 namespace AetherTweaks.Tweaks;
 
 /// <summary>
-/// The panel beside the inventory: lists the upgrades in your bags with who gets each one, and equips them
+/// The panel beside the inventory: lists the upgrades in your bags and armoury chest with who gets each one, and equips them
 /// all on one click. An item goes to the first of your jobs it's an upgrade for, or else the first retainer,
 /// and only to someone who is high enough level.
 /// </summary>
@@ -38,6 +38,14 @@ public sealed partial class BisChecker
 
     // ------------------------------------------------------------------ who gets what
 
+    /// <summary>The gear sections of the armoury chest.</summary>
+    private static readonly InventoryType[] Armoury =
+    {
+        InventoryType.ArmoryMainHand, InventoryType.ArmoryOffHand, InventoryType.ArmoryHead, InventoryType.ArmoryBody,
+        InventoryType.ArmoryHands, InventoryType.ArmoryLegs, InventoryType.ArmoryFeets, InventoryType.ArmoryEar,
+        InventoryType.ArmoryNeck, InventoryType.ArmoryWrist, InventoryType.ArmoryRings,
+    };
+
     private UpgradePlan FindUpgrades(GivenUp? skip = null)
     {
         var ready = new List<Upgrade>();
@@ -45,7 +53,7 @@ public sealed partial class BisChecker
         var later = 0;
 
         var gear = new List<(Spot Spot, uint Raw, ItemInfo Info)>();
-        foreach (var bag in Bags)
+        foreach (var bag in S.UpgradeArmoury ? Bags.Concat(Armoury) : Bags)
             for (var i = 0; i < SizeOf(bag); i++)
             {
                 var spot = new Spot(bag, i);
@@ -298,7 +306,8 @@ public sealed partial class BisChecker
         if (!S.ShowUpgradePanel || InventoryRect() is not { } inv) { panelPlan = null; return; }
         if (panelPlan == null || DateTime.UtcNow >= nextPanelScan)
         {
-            nextPanelScan = DateTime.UtcNow.AddSeconds(1);
+            // The armoury chest is several hundred more slots, so it's looked through a little less often.
+            nextPanelScan = DateTime.UtcNow.AddSeconds(S.UpgradeArmoury ? 2 : 1);
             try { panelPlan = FindUpgrades(); }
             catch (Exception ex)
             {
