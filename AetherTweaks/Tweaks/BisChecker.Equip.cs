@@ -181,18 +181,22 @@ public sealed partial class BisChecker
         var result = Move(from, to);
         Services.Log.Information($"[BisChecker] {name}: {from.Type}/{from.Slot} -> {to.Type}/{to.Slot} returned {result}");
         yield return new Step(() => RawAt(to) == item.Raw, 4000, 600);
-        if (!stepOk) throw new EquipStop($"the game didn't let {who} equip {name}");
+        if (!stepOk)
+            throw new EquipStop(worn == InventoryType.RetainerEquippedItems && VentureMinutesLeft() is { } minutes
+                ? $"{who} is out on a venture for another {minutes} min, and gear can't be changed until that's finished"
+                : $"the game didn't let {who} equip {name}");
         Services.Chat.Print($"[AetherTweaks] Equipped {name} on {who}.");
 
         if (old == 0) yield break;
-        foreach (var s in StoreReplaced(old, from, before, item.Info.Slot)) yield return s;
+        var toBags = worn == InventoryType.RetainerEquippedItems ? S.RetainerReplacedToBags : S.ReplacedToBags;
+        foreach (var s in StoreReplaced(old, from, before, item.Info.Slot, toBags)) yield return s;
     }
 
     /// <summary>Puts the piece that came off where the setting says. The item is already equipped, so problems here only get a note.</summary>
-    private IEnumerable<Step> StoreReplaced(uint old, Spot from, Dictionary<Spot, uint> before, int gearSlot)
+    private IEnumerable<Step> StoreReplaced(uint old, Spot from, Dictionary<Spot, uint> before, int gearSlot, bool toBags)
     {
         var oldName = Services.Data.GetExcelSheet<Item>().TryGetRow(old % 1_000_000, out var row) ? row.Name.ExtractText() : "the old item";
-        var place = S.ReplacedToBags ? "inventory" : "armoury chest";
+        var place = toBags ? "inventory" : "armoury chest";
 
         // It normally takes the new item's old place; otherwise it's wherever that item newly appeared.
         Spot? FindOld()
@@ -210,12 +214,12 @@ public sealed partial class BisChecker
         }
 
         var armoury = ArmouryFor(gearSlot);
-        if (S.ReplacedToBags ? IsBag(at.Type) : at.Type == armoury) yield break; // already there
+        if (toBags ? IsBag(at.Type) : at.Type == armoury) yield break; // already there
 
-        var free = S.ReplacedToBags ? FirstEmpty(Bags) : FirstEmpty(armoury);
+        var free = toBags ? FirstEmpty(Bags) : FirstEmpty(armoury);
         if (free is not { } dest)
         {
-            Services.Chat.PrintError($"[AetherTweaks] Your {place} is full, so {oldName} stayed in your {(S.ReplacedToBags ? "armoury chest" : "inventory")}.");
+            Services.Chat.PrintError($"[AetherTweaks] Your {place} is full, so {oldName} stayed in your {(toBags ? "armoury chest" : "inventory")}.");
             yield break;
         }
         Move(at, dest);
@@ -225,7 +229,7 @@ public sealed partial class BisChecker
 
     // ------------------------------------------------------------------ on a retainer
 
-    private enum At { Elsewhere, Talk, Menu, Gear, Bags, List }
+    private enum At { Elsewhere, Talk, Report, Menu, Gear, Bags, List }
 
     private IEnumerable<Step> EquipOnRetainer(PickRow row, PickedItem item, string name)
     {
@@ -239,8 +243,11 @@ public sealed partial class BisChecker
             foreach (var s in GoToBell()) yield return s;
 
         // From wherever we are at the bell (list, another retainer, bags open...) to this retainer's gear window.
+        // A finished venture is collected on the way: the game refuses gear changes until then.
         equipStatus = $"Opening {who}'s gear";
         var deadline = DateTime.UtcNow.AddSeconds(45);
+        var menuSeen = false;
+        int reportsOpened = 0, confirms = 0;
         while (true)
         {
             if (DateTime.UtcNow > deadline) throw new EquipStop($"couldn't get to {who}'s gear window");
@@ -248,11 +255,24 @@ public sealed partial class BisChecker
 
             var at = WhereAtBell();
             var right = ActiveRetainer() == row.RetainerId;
-            if (at == At.Gear && right) break;
+            if (at == At.Gear && right && (menuSeen || !VentureFinished())) break;
             switch (at)
             {
                 case At.Talk: ClickTalk(); break;
+                case At.Report:
+                    if (!right) throw new EquipStop("another retainer's venture report is open, so close that first");
+                    if (confirms++ >= 4) throw new EquipStop($"couldn't collect {who}'s finished venture (is there room in your bags?)");
+                    equipStatus = $"Collecting {who}'s venture";
+                    ConfirmReport();
+                    break;
                 case At.Menu:
+                    if (right)
+                    {
+                        menuSeen = true;
+                        // Only a finished venture has this exact entry; a running one shows when it will be done instead.
+                        if (reportsOpened < 3 && SelectEntry("venture report. (Complete)")) { reportsOpened++; break; }
+                        equipStatus = $"Opening {who}'s gear";
+                    }
                     if (!SelectEntry(right ? "attributes and gear" : "Quit"))
                         throw new EquipStop($"the retainer menu has no \"{(right ? "View retainer attributes and gear" : "Quit")}\" entry");
                     break;
@@ -263,6 +283,7 @@ public sealed partial class BisChecker
                     break;
             }
             yield return new Step(() => WhereAtBell() != at, at == At.Talk ? 800 : 3000, 250);
+            if (at == At.Report && stepOk) Services.Chat.Print($"[AetherTweaks] Collected {who}'s finished venture.");
         }
 
         yield return new Step(() => WhereAtBell() == At.Gear && ContainerLoaded(InventoryType.RetainerEquippedItems), 6000, 900);
@@ -561,6 +582,7 @@ public sealed partial class BisChecker
     private static At WhereAtBell()
     {
         if (IsReady("Talk")) return At.Talk;
+        if (IsReady("RetainerTaskResult")) return At.Report;
         if (RetainerGearOpen()) return At.Gear; // before the menu, in case that stays visible behind it
         if (IsReady("SelectString")) return At.Menu;
         if (IsReady("InventoryRetainer") || IsReady("InventoryRetainerLarge")) return At.Bags;
@@ -606,6 +628,38 @@ public sealed partial class BisChecker
         var rm = RetainerManager.Instance();
         var r = rm == null ? null : rm->GetActiveRetainer();
         return r == null ? 0u : r->ClassJob;
+    }
+
+    /// <summary>Seconds until the open retainer's venture is done (0 or less = finished), null without one.</summary>
+    private static unsafe long? VentureSecondsLeft()
+    {
+        var rm = RetainerManager.Instance();
+        var r = rm == null ? null : rm->GetActiveRetainer();
+        return r == null || r->VentureId == 0 || r->VentureComplete == 0
+            ? null
+            : r->VentureComplete - FFXIVClientStructs.FFXIV.Client.System.Framework.Framework.GetServerTime();
+    }
+
+    private static bool VentureFinished() => VentureSecondsLeft() is <= 0;
+
+    private static long? VentureMinutesLeft() => VentureSecondsLeft() is > 0 and var s ? (s + 59) / 60 : null;
+
+    /// <summary>Presses Confirm on the venture report (never Reassign, which would spend ventures).</summary>
+    private static unsafe void ConfirmReport()
+    {
+        var report = (AddonRetainerTaskResult*)VisibleAddon("RetainerTaskResult");
+        if (report == null) return;
+        var button = report->ConfirmButton;
+        if (button == null || !button->IsEnabled || button->OwnerNode == null) return;
+        for (var e = button->OwnerNode->AtkResNode.AtkEventManager.Event; e != null; e = e->NextEvent)
+        {
+            if (e->State.EventType != AtkEventType.ButtonClick) continue;
+            var data = stackalloc AtkEventData[1];
+            data[0] = default;
+            report->AtkUnitBase.ReceiveEvent(AtkEventType.ButtonClick, (int)e->Param, e, data);
+            return;
+        }
+        Services.Log.Warning("[BisChecker] The venture report's Confirm button has no click event");
     }
 
     private static unsafe bool SelectRetainer(ulong id)

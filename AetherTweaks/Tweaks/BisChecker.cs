@@ -47,8 +47,10 @@ public sealed unsafe partial class BisChecker : Tweak
 
         /// <summary>"BiS Checker" on gear's right-click menu: pick a job or retainer to equip the item on.</summary>
         public bool EquipMenu { get; set; } = true;
-        /// <summary>The piece that gets replaced goes to your inventory instead of the armoury chest.</summary>
+        /// <summary>The piece a job takes off goes to your inventory instead of the armoury chest.</summary>
         public bool ReplacedToBags { get; set; }
+        /// <summary>The same for the piece a retainer takes off.</summary>
+        public bool RetainerReplacedToBags { get; set; } = true;
         /// <summary>After equipping on a job, save the gearset so it includes the new item.</summary>
         public bool SaveGearset { get; set; } = true;
 
@@ -578,9 +580,15 @@ public sealed unsafe partial class BisChecker : Tweak
         if (S.EquipMenu)
         {
             var toBags = S.ReplacedToBags;
-            if (Widgets.ToggleRow("Put the replaced item in your inventory (off = armoury chest)", ref toBags))
+            if (Widgets.ToggleRow("Put a job's replaced item in your inventory (off = armoury chest)", ref toBags))
             {
                 S.ReplacedToBags = toBags;
+                changed = true;
+            }
+            var retainerToBags = S.RetainerReplacedToBags;
+            if (Widgets.ToggleRow("Put a retainer's replaced item in your inventory (off = armoury chest)", ref retainerToBags))
+            {
+                S.RetainerReplacedToBags = retainerToBags;
                 changed = true;
             }
             var save = S.SaveGearset;
@@ -589,7 +597,7 @@ public sealed unsafe partial class BisChecker : Tweak
                 S.SaveGearset = save;
                 changed = true;
             }
-            Widgets.Faint("Without saving, the gearset keeps the old item, so the new one still shows as an upgrade. For retainers it walks to a summoning bell (vnavmesh), teleporting to Limsa Lominsa if there's none nearby (Lifestream).");
+            Widgets.Faint("Without saving, the gearset keeps the old item, so the new one still shows as an upgrade. For retainers it walks to a summoning bell (vnavmesh), teleporting to Limsa Lominsa if there's none nearby (Lifestream), and collects a finished venture first, since that blocks gear changes.");
         }
 
         var bis = S.BisColor;

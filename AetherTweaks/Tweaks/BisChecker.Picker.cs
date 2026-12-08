@@ -197,10 +197,17 @@ public sealed partial class BisChecker
             }
 
             ImGui.Separator();
+            // Only the switches that matter for the rows above.
             var toBags = S.ReplacedToBags;
-            if (Widgets.ToggleRow(toBags ? "Replaced item: inventory" : "Replaced item: armoury chest", ref toBags))
+            if (p.Rows.Any(x => !x.IsRetainer) && Widgets.ToggleRow($"Job's old item: {(toBags ? "inventory" : "armoury chest")}", ref toBags))
             {
                 S.ReplacedToBags = toBags;
+                Config.Save();
+            }
+            var retainerToBags = S.RetainerReplacedToBags;
+            if (retainers && Widgets.ToggleRow($"Retainer's old item: {(retainerToBags ? "inventory" : "armoury chest")}", ref retainerToBags))
+            {
+                S.RetainerReplacedToBags = retainerToBags;
                 Config.Save();
             }
         }
