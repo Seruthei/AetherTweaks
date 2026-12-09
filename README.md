@@ -3,6 +3,8 @@
 A Dalamud plugin for Final Fantasy XIV: one plugin holding many small, individually toggleable tweaks,
 plus a checklist planner and a duty / quest completion tracker.
 
+**[Join the Discord](https://discord.gg/UsTnrZvrsK)** for help, update news, bug reports and ideas for new tweaks.
+
 ## Install
 
 1. In game, type `/xlsettings` and open the **Experimental** tab.
