@@ -484,19 +484,36 @@ public sealed unsafe class FreeCompanyActionTimer : Tweak
     /// <summary>Status icon ids for each FC action name (from the game's Status sheet), built on demand.</summary>
     private readonly Dictionary<string, HashSet<uint>> iconsByName = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>The FC action's buffs (Status rows) for each name. Only the lasting ones: a timed buff of the same name isn't the FC's.</summary>
+    private readonly Dictionary<string, HashSet<uint>> statusesByName = new(StringComparer.OrdinalIgnoreCase);
+
     private HashSet<uint> IconsFor(string name)
     {
         if (iconsByName.TryGetValue(name, out var set)) return set;
-        set = new HashSet<uint>();
-        var sheet = Services.Data.GetExcelSheet<Lumina.Excel.Sheets.Status>();
-        foreach (var row in sheet)
+        Look(name);
+        return iconsByName[name];
+    }
+
+    private HashSet<uint> StatusIdsFor(string name)
+    {
+        if (statusesByName.TryGetValue(name, out var set)) return set;
+        Look(name);
+        return statusesByName[name];
+    }
+
+    private void Look(string name)
+    {
+        var icons = new HashSet<uint>();
+        var ids = new HashSet<uint>();
+        foreach (var row in Services.Data.GetExcelSheet<Lumina.Excel.Sheets.Status>())
         {
-            if (row.Icon == 0) continue;
-            if (string.Equals(row.Name.ExtractText(), name, StringComparison.OrdinalIgnoreCase))
-                set.Add(row.Icon);
+            if (row.Icon == 0 || !row.IsPermanent) continue;
+            if (!string.Equals(row.Name.ExtractText(), name, StringComparison.OrdinalIgnoreCase)) continue;
+            icons.Add(row.Icon);
+            ids.Add(row.RowId);
         }
-        iconsByName[name] = set;
-        return set;
+        iconsByName[name] = icons;
+        statusesByName[name] = ids;
     }
 
     /// <summary>The look of the game's own status timers (colour, outline, font, position).</summary>
@@ -542,6 +559,9 @@ public sealed unsafe class FreeCompanyActionTimer : Tweak
     /// <summary>Timer text nodes we've filled in, so we can clear them again when disabled.</summary>
     private readonly HashSet<nint> filledTimers = new();
 
+    /// <summary>What we last wrote into each timer, to tell our text from the game's own.</summary>
+    private readonly Dictionary<nint, byte[]> written = new();
+
     private readonly Dictionary<string, string> lastStatusDebug = new();
 
     private void OnStatusBarDraw(AddonEvent type, AddonArgs args)
@@ -554,12 +574,18 @@ public sealed unsafe class FreeCompanyActionTimer : Tweak
         try
         {
             var now = DateTime.UtcNow;
-            // icon id -> label, for every known FC action
+            // icon id -> label, for every known FC action that's on you right now. Squadron manuals give their own
+            // buffs with the same icons (Battle Manual looks just like The Heat of Battle), so a manual on its own
+            // mustn't get the FC action's time.
             var labels = new Dictionary<uint, string>();
+            var have = new HashSet<uint>();
+            if (Services.ObjectTable.LocalPlayer is { } me)
+                foreach (var st in me.StatusList)
+                    if (st.StatusId != 0) have.Add(st.StatusId);
             foreach (var (name, k) in Actions)
             {
                 var label = ShortRemaining(k, now);
-                if (label == null) continue;
+                if (label == null || !StatusIdsFor(name).Overlaps(have)) continue;
                 foreach (var icon in IconsFor(name)) labels[icon] = label;
             }
             if (labels.Count == 0 && seen == null) return;
@@ -593,13 +619,24 @@ public sealed unsafe class FreeCompanyActionTimer : Tweak
                 if (iconId == 0 || !labels.TryGetValue(iconId, out var text)) continue;
                 if (timer == null) continue;
 
+                // FC buffs never have a timer of their own. If the game has written one here, this icon is
+                // something else with the same picture (a Squadron manual): leave its timer alone.
+                var current = timer->NodeText.AsSpan();
+                if (current.Length > 0 && (!written.TryGetValue((nint)timer, out var ours) || !current.SequenceEqual(ours)))
+                {
+                    written.Remove((nint)timer);
+                    filledTimers.Remove((nint)timer);
+                    continue;
+                }
+
                 var want = System.Text.Encoding.UTF8.GetBytes(text);
-                if (!timer->NodeText.AsSpan().SequenceEqual(want))
+                if (!current.SequenceEqual(want))
                 {
                     var buf = new byte[want.Length + 1];
                     want.CopyTo(buf, 0);
                     fixed (byte* p = buf) timer->SetText(p);
                 }
+                written[(nint)timer] = want;
                 if (savedStyle is { } style) ApplyStyle(timer, style);
                 if (!((AtkResNode*)timer)->IsVisible()) ((AtkResNode*)timer)->ToggleVisibility(true);
                 filledTimers.Add((nint)timer);
@@ -691,6 +728,7 @@ public sealed unsafe class FreeCompanyActionTimer : Tweak
             }
         }
         filledTimers.Clear();
+        written.Clear();
     }
 
     /// <summary>Game-style short label: "23h", or "45m" under an hour.</summary>
