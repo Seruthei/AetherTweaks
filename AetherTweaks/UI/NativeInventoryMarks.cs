@@ -28,14 +28,20 @@ namespace AetherTweaks.UI;
 internal static unsafe class NativeInventoryMarks
 {
     public enum Corner { TopLeft, TopRight }
-    /// <summary>CrossLocked is a cross with a small padlock to its right, so it's wider: only for the top-left corner.</summary>
-    public enum Shape { Tick, Cross, CrossLocked }
+    /// <summary>CrossLocked is a cross with a small padlock to its right, so it's wider: only for the top-left corner. Padlock is a padlock on its own.</summary>
+    public enum Shape { Tick, Cross, CrossLocked, Padlock }
 
     /// <summary>Returns the mark picture for an item (from <see cref="Picture"/>), or 0 for none.</summary>
     public delegate nint Provider(uint itemId, bool hq);
 
     /// <summary>Per corner, each tweak's provider by owner name. The first one with a mark for an item wins; those marked First are asked before the rest.</summary>
     private static readonly Dictionary<(Corner Corner, string Owner), (Provider Ask, bool First)> Providers = new();
+
+    /// <summary>Returns the mark for an on-screen square (bags: 0-139, retainer: 0-174), or 0 for none. For marks that belong to the square, not the item.</summary>
+    public delegate nint SquareProvider(bool retainer, int square);
+
+    /// <summary>Bottom-left marks, by owner name. The first one with a mark wins.</summary>
+    private static readonly Dictionary<string, SquareProvider> SquareProviders = new();
 
     private static readonly string[] GridAddons =
     {
@@ -50,8 +56,8 @@ internal static unsafe class NativeInventoryMarks
 
     private static bool listening;
 
-    /// <summary>Our two nodes per item square, keyed by the square's component node.</summary>
-    private static readonly Dictionary<nint, (nint TopLeft, nint TopRight)> SquareNodes = new();
+    /// <summary>Our three nodes per item square, keyed by the square's component node.</summary>
+    private static readonly Dictionary<nint, (nint TopLeft, nint TopRight, nint BottomLeft)> SquareNodes = new();
 
     /// <summary>Which squares belong to which grid window, for removing them when it closes.</summary>
     private static readonly Dictionary<nint, (string Name, List<nint> Squares)> ByAddon = new();
@@ -63,8 +69,21 @@ internal static unsafe class NativeInventoryMarks
     {
         if (provider == null) Providers.Remove((corner, owner));
         else Providers[(corner, owner)] = (provider, first);
+        Listen();
+    }
 
-        if (Providers.Count > 0 && !listening)
+    /// <summary>Registers (or, with null, removes) a tweak's marks for the bottom-left corner, chosen per square.</summary>
+    public static void SetSquareProvider(string owner, SquareProvider? provider)
+    {
+        if (provider == null) SquareProviders.Remove(owner);
+        else SquareProviders[owner] = provider;
+        Listen();
+    }
+
+    private static void Listen()
+    {
+        var wanted = Providers.Count + SquareProviders.Count > 0;
+        if (wanted && !listening)
         {
             foreach (var name in GridAddons)
             {
@@ -73,7 +92,7 @@ internal static unsafe class NativeInventoryMarks
             }
             listening = true;
         }
-        else if (Providers.Count == 0 && listening)
+        else if (!wanted && listening)
         {
             foreach (var name in GridAddons)
             {
@@ -116,38 +135,68 @@ internal static unsafe class NativeInventoryMarks
         for (var k = 0; k < squares.Count; k++)
         {
             var square = (AtkComponentNode*)squares[k];
-            var (tl, tr) = EnsureNodes(square, owned.Squares);
+            var (tl, tr, bl) = EnsureNodes(square, owned.Squares);
 
             uint itemId = 0;
             var hq = false;
+            var mismatch = false;
             if (page >= 0 && sorter != null && page * 35 + k < count)
             {
+                var shown = ((AtkComponentDragDrop*)square->Component)->GetIconId();
                 var entry = sorter->Items[page * 35 + k].Value;
-                if (entry != null)
+                var item = entry == null ? null : inv->GetInventorySlot((InventoryType)((int)sorter->InventoryType + entry->Page), entry->Slot);
+                if (item != null && item->ItemId != 0)
                 {
-                    var item = inv->GetInventorySlot((InventoryType)((int)sorter->InventoryType + entry->Page), entry->Slot);
-                    if (item != null && item->ItemId != 0)
+                    // Safety: the square must show this item's icon, or the mapping is off: no mark.
+                    if (shown > 0 && (uint)shown % 1_000_000 == IconOf(item->ItemId))
                     {
-                        // Safety: the square must show this item's icon, or the mapping is off: no mark.
-                        var icon = ((AtkComponentDragDrop*)square->Component)->GetIconId();
-                        if (icon > 0 && (uint)icon % 1_000_000 == IconOf(item->ItemId))
-                        {
-                            itemId = item->ItemId;
-                            hq = item->Flags.HasFlag(InventoryItem.ItemFlags.HighQuality);
-                        }
+                        itemId = item->ItemId;
+                        hq = item->Flags.HasFlag(InventoryItem.ItemFlags.HighQuality);
                     }
+                    else mismatch = true;
                 }
+                else if (shown > 0) mismatch = true;
             }
+
+            // The order can change a frame or two before the window redraws (a sort, a move): the square still
+            // shows its old item, so its old marks are still right. Keep them a moment instead of blinking off.
+            if (mismatch)
+            {
+                if (!MismatchSince.TryGetValue((nint)square, out var since)) MismatchSince[(nint)square] = since = DateTime.UtcNow;
+                if (DateTime.UtcNow - since < TimeSpan.FromSeconds(1)) continue;
+            }
+            else MismatchSince.Remove((nint)square);
 
             Show((AtkImageNode*)tl, itemId == 0 ? 0 : Ask(Corner.TopLeft, itemId, hq), false);
             Show((AtkImageNode*)tr, itemId == 0 ? 0 : Ask(Corner.TopRight, itemId, hq), true);
+            Show((AtkImageNode*)bl, itemId == 0 ? 0 : AskSquare(retainer, page * 35 + k), false);
         }
     }
+
+    /// <summary>Squares whose picture doesn't match the order yet, and since when.</summary>
+    private static readonly Dictionary<nint, DateTime> MismatchSince = new();
 
     private static nint Ask(Corner corner, uint itemId, bool hq)
     {
         var pic = Ask(corner, itemId, hq, true);
         return pic != 0 ? pic : Ask(corner, itemId, hq, false);
+    }
+
+    private static nint AskSquare(bool retainer, int square)
+    {
+        foreach (var (owner, p) in SquareProviders)
+        {
+            try
+            {
+                var pic = p(retainer, square);
+                if (pic != 0) return pic;
+            }
+            catch (Exception ex)
+            {
+                Services.Log.Error(ex, $"[InventoryMarks] {owner} (bottom left) failed");
+            }
+        }
+        return 0;
     }
 
     private static nint Ask(Corner corner, uint itemId, bool hq, bool first)
@@ -246,13 +295,14 @@ internal static unsafe class NativeInventoryMarks
 
     // ------------------------------------------------------------------ nodes
 
-    private static (nint, nint) EnsureNodes(AtkComponentNode* square, List<nint> owned)
+    private static (nint, nint, nint) EnsureNodes(AtkComponentNode* square, List<nint> owned)
     {
         if (SquareNodes.TryGetValue((nint)square, out var nodes)) return nodes;
 
         var uld = &square->Component->UldManager;
         var root = uld->RootNode;
         var w = root != null && root->Width > 0 ? root->Width : (ushort)44;
+        var h = root != null && root->Height > 0 ? root->Height : w;
         var size = w * 0.36f;
         var pad = w * 0.03f;
 
@@ -272,9 +322,11 @@ internal static unsafe class NativeInventoryMarks
 
         var tl = CreateImageNode(NodeIdBase + (uint)SquareNodes.Count * 2, pad - ox, pad - oy, size);
         var tr = CreateImageNode(NodeIdBase + (uint)SquareNodes.Count * 2 + 1, w - size - pad - ox, pad - oy, size);
+        // Bottom left: the stack count is on the right, so this corner is free.
+        var bl = CreateImageNode(NodeIdBase + 0x8000 + (uint)SquareNodes.Count, pad - ox, h - size - pad * 2 - oy, size);
 
         // Make room before the game rebuilds its list (another plugin may have added nodes here too).
-        if (uld->NodeListCount + 4 > uld->NodeListSize) uld->ExpandNodeListSize((ushort)(uld->NodeListCount + 8));
+        if (uld->NodeListCount + 6 > uld->NodeListSize) uld->ExpandNodeListSize((ushort)(uld->NodeListCount + 8));
 
         var placed = "root";
         if (iconOwner != null && iconOwner->ParentNode != null)
@@ -284,29 +336,34 @@ internal static unsafe class NativeInventoryMarks
             {
                 InsertBeside(iconOwner, (AtkResNode*)tl, side);
                 InsertBeside(iconOwner, (AtkResNode*)tr, side);
+                InsertBeside(iconOwner, (AtkResNode*)bl, side);
                 uld->UpdateDrawNodeList();
                 theirs = IndexIn(uld, iconOwner);
                 var a = IndexIn(uld, (AtkResNode*)tl);
                 var b = IndexIn(uld, (AtkResNode*)tr);
-                if (theirs >= 0 && a >= 0 && b >= 0 && (a > theirs) == highOnTop && (b > theirs) == highOnTop)
+                var c = IndexIn(uld, (AtkResNode*)bl);
+                if (theirs >= 0 && a >= 0 && b >= 0 && c >= 0 && (a > theirs) == highOnTop && (b > theirs) == highOnTop && (c > theirs) == highOnTop)
                 {
                     placed = $"beside icon ({(side ? "next" : "prev")}), marks {a}/{b}, icon {theirs}";
                     break;
                 }
                 Detach(uld, (AtkResNode*)tl);
                 Detach(uld, (AtkResNode*)tr);
+                Detach(uld, (AtkResNode*)bl);
                 placed = $"failed (icon {theirs}, tried {a}/{b})";
             }
             if (placed.StartsWith("failed"))
             {
                 Attach(uld, (AtkResNode*)tl, false);
                 Attach(uld, (AtkResNode*)tr, false);
+                Attach(uld, (AtkResNode*)bl, false);
             }
         }
         else
         {
             Attach(uld, (AtkResNode*)tl, false);
             Attach(uld, (AtkResNode*)tr, false);
+            Attach(uld, (AtkResNode*)bl, false);
         }
         if (uld->NodeListCount + 2 > uld->NodeListSize) uld->ExpandNodeListSize((ushort)(uld->NodeListCount + 8));
         uld->UpdateDrawNodeList();
@@ -317,7 +374,7 @@ internal static unsafe class NativeInventoryMarks
             Services.Log.Info($"[InventoryMarks] layering: higherOnTop={highOnTop}, placed {placed}, offset {ox},{oy}, list {uld->NodeListCount}");
         }
 
-        nodes = ((nint)tl, (nint)tr);
+        nodes = ((nint)tl, (nint)tr, (nint)bl);
         SquareNodes[(nint)square] = nodes;
         owned.Add((nint)square);
         return nodes;
@@ -456,14 +513,17 @@ internal static unsafe class NativeInventoryMarks
     {
         foreach (var sq in squares)
         {
+            MismatchSince.Remove(sq);
             if (!SquareNodes.Remove(sq, out var nodes)) continue;
             var square = (AtkComponentNode*)sq;
             var uld = &square->Component->UldManager;
             Detach(uld, (AtkResNode*)nodes.TopLeft);
             Detach(uld, (AtkResNode*)nodes.TopRight);
+            Detach(uld, (AtkResNode*)nodes.BottomLeft);
             uld->UpdateDrawNodeList();
             DestroyNode((AtkImageNode*)nodes.TopLeft);
             DestroyNode((AtkImageNode*)nodes.TopRight);
+            DestroyNode((AtkImageNode*)nodes.BottomLeft);
         }
         squares.Clear();
     }
@@ -492,6 +552,7 @@ internal static unsafe class NativeInventoryMarks
         }
         ByAddon.Clear();
         SquareNodes.Clear();
+        MismatchSince.Clear();
     }
 
     // ------------------------------------------------------------------ pictures
@@ -627,6 +688,7 @@ internal static class MarkArt
     private static Vector4 Badge(NativeInventoryMarks.Shape shape, Vector4 colour, float u, float v)
     {
         var p = new Vector2(u, v);
+        if (shape == NativeInventoryMarks.Shape.Padlock) return Padlock(p / 0.96f);
         if (shape == NativeInventoryMarks.Shape.CrossLocked && u > 1f) return Padlock((p - new Vector2(1.76f, -0.26f)) / 0.7f);
         var result = Vector4.Zero;
         if (p.Length() <= 0.96f) result = new Vector4(0, 0, 0, 0.72f);
