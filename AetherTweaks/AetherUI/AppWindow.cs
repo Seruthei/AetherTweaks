@@ -205,7 +205,10 @@ public abstract class AppWindow : Window
         ImGui.SetCursorPos(new Vector2(0, h + 1));
     }
 
-    private float SidebarWidth => Theme.Px(compact ? 58 : 196);
+    /// <summary>The open sidebar's width before scaling. Raise it if an entry's label gets cut off.</summary>
+    protected virtual float NavWidth => 196;
+
+    private float SidebarWidth => Theme.Px(compact ? 58 : NavWidth);
 
     private void DrawSidebar()
     {

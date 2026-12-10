@@ -161,6 +161,37 @@ public sealed partial class BisChecker
         bool Away() => home >= 0 && !homeTried && (CurrentGearset() != home || PlayerJob() != homeJob);
         static void Say(string text) => Services.Chat.PrintError($"[AetherTweaks] {text}.");
 
+        // Every finished venture first: what they bring back may be an upgrade too, for a job or a retainer.
+        var finished = RetainersWithFinishedVentures();
+        if (finished.Count > 0)
+        {
+            if (!quietedAutoRetainer && !AutoRetainerSuppressed()) quietedAutoRetainer = SetAutoRetainerSuppressed(true);
+            if (!Services.Condition[ConditionFlag.OccupiedSummoningBell])
+            {
+                equipStatus = "Going to a summoning bell for finished ventures";
+                foreach (var s in Try(GoToBell(), Failed)) yield return s;
+                if (problem == null)
+                {
+                    openedBell = true;
+                    yield return new Step(() => Services.Condition[ConditionFlag.OccupiedSummoningBell], 3000, 200);
+                }
+                else Say($"Couldn't collect finished ventures first: {problem}");
+            }
+            if (problem == null && Services.Condition[ConditionFlag.OccupiedSummoningBell])
+            {
+                var collected = 0;
+                foreach (var (id, who) in finished)
+                {
+                    problem = null;
+                    foreach (var s in Try(CollectVenture(id, who), Failed)) yield return s;
+                    if (problem != null) Say($"Couldn't collect {who}'s venture: {problem}");
+                    else collected++;
+                }
+                if (collected > 0) LearnRetainers();
+            }
+            problem = null;
+        }
+
         // Looked up again after every change: what one takes off may be an upgrade for the next.
         for (var round = 0; round < 400; round++)
         {
@@ -279,6 +310,73 @@ public sealed partial class BisChecker
         if (!stepOk) throw new EquipStop($"the switch to {abbr} didn't go through");
     }
 
+    /// <summary>Retainers whose venture is done but not collected yet, in retainer list order.</summary>
+    private static unsafe List<(ulong Id, string Name)> RetainersWithFinishedVentures()
+    {
+        var list = new List<(ulong, string)>();
+        var rm = RetainerManager.Instance();
+        if (rm == null) return list;
+        var now = FFXIVClientStructs.FFXIV.Client.System.Framework.Framework.GetServerTime();
+        for (var i = 0u; i < rm->GetRetainerCount(); i++)
+        {
+            var r = rm->GetRetainerBySortedIndex(i);
+            if (r != null && r->RetainerId != 0 && r->VentureId != 0 && r->VentureComplete != 0 && r->VentureComplete <= now)
+                list.Add((r->RetainerId, r->NameString));
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// At the bell: opens this retainer, confirms its venture report (never Reassign, which would spend ventures) and
+    /// goes back to the retainer list.
+    /// </summary>
+    private IEnumerable<Step> CollectVenture(ulong id, string who)
+    {
+        equipStatus = $"Collecting {who}'s venture";
+        var deadline = DateTime.UtcNow.AddSeconds(45);
+        int reportsOpened = 0, confirms = 0;
+        var collected = false;
+        while (true)
+        {
+            if (DateTime.UtcNow > deadline) throw new EquipStop($"it took too long");
+            if (!Services.Condition[ConditionFlag.OccupiedSummoningBell] && !IsReady("RetainerList")) throw new EquipStop("the summoning bell was closed");
+
+            var at = WhereAtBell();
+            var right = ActiveRetainer() == id;
+            if (collected && at == At.List) yield break;
+            switch (at)
+            {
+                case At.Talk: ClickTalk(); break;
+                case At.Report:
+                    if (!right) throw new EquipStop("another retainer's venture report is open, so close that first");
+                    if (confirms++ >= 4) throw new EquipStop("the report wouldn't close (is there room in your bags?)");
+                    ConfirmReport();
+                    break;
+                case At.Menu:
+                    if (right && !collected)
+                    {
+                        // Only a finished venture has this exact entry; a running one shows when it will be done instead.
+                        if (reportsOpened < 3 && SelectEntry("venture report. (Complete)", 2385)) { reportsOpened++; break; }
+                        if (VentureFinished()) throw new EquipStop("its venture report wouldn't open");
+                        collected = true; // already collected (by you, or another plugin)
+                    }
+                    if (!SelectEntry("Quit", 2383)) throw new EquipStop("the retainer menu has no \"Quit\" entry");
+                    break;
+                case At.Gear: CloseRetainerGear(); break;
+                case At.Bags: CloseRetainerBags(); break;
+                case At.List:
+                    if (!SelectRetainer(id)) throw new EquipStop($"{who} isn't on the retainer list");
+                    break;
+            }
+            yield return new Step(() => WhereAtBell() != at, at == At.Talk ? 800 : 3000, 250);
+            if (at == At.Report && stepOk && !collected)
+            {
+                collected = true;
+                Services.Chat.Print($"[AetherTweaks] Collected {who}'s finished venture.");
+            }
+        }
+    }
+
     private static unsafe List<ulong> RetainersOnVentures()
     {
         var list = new List<ulong>();
@@ -348,8 +446,9 @@ public sealed partial class BisChecker
             var busy = c[ConditionFlag.InCombat] ? "You're in combat."
                 : c[ConditionFlag.BoundByDuty] || c[ConditionFlag.BoundByDuty56] || c[ConditionFlag.BoundByDuty95] ? "You're in a duty." : null;
             start = Widgets.Button($"Equip {plan.Ready.Count} upgrade{(plan.Ready.Count == 1 ? "" : "s")}##equipall", ButtonKind.Primary, enabled: busy == null);
-            Widgets.Tip(busy ?? "Your jobs first: switches to each one, equips its items and saves its gearset. Then your retainers: goes to a summoning bell "
-                + "(teleporting to Limsa Lominsa if there's none nearby) and collects finished ventures on the way.\n\n"
+            Widgets.Tip(busy ?? "If any retainer has a finished venture, it goes to a summoning bell (teleporting to Limsa Lominsa if there's none nearby) and collects them all first, "
+                + "so what they bring back is counted too.\n"
+                + "Then your jobs: switches to each one, equips its items and saves its gearset. Then your retainers.\n\n"
                 + "Gear that has been worn may no longer be sellable, so leave out anything you mean to sell.");
         }
         panelSize = ImGui.GetWindowSize();
