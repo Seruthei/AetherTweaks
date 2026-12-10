@@ -38,6 +38,32 @@ public abstract class AppWindow : Window
 
     /// <summary>One burst of light from the crest, for a moment worth marking. A finished run does it by itself.</summary>
     protected void Celebrate() => scene.Burst();
+
+    // A pretend run, started from the Appearance settings, to see what the header does when a run ends.
+    private double tryAt = -100;
+    private bool tryFail;
+    private const float TryRun = 2.6f, TryHold = 6f;
+
+    /// <summary>Something real is running, so a pretend run would only confuse.</summary>
+    internal bool Busy => Progress != null;
+
+    /// <summary>Plays a short pretend run in the header that ends well or fails. Nothing is really started.</summary>
+    internal void TryHeader(bool fail)
+    {
+        if (Busy) return;
+        (tryAt, tryFail) = (ImGui.GetTime(), fail);
+    }
+
+    /// <summary>What the header shows: the real run, or the pretend one while it plays.</summary>
+    private (float? Progress, bool Failed) HeaderState()
+    {
+        if (Progress is { } real) { tryAt = -100; return (real, false); }
+        float age = (float)(ImGui.GetTime() - tryAt);
+        if (age < 0 || age > TryRun + (tryFail ? TryHold : 0)) return (null, Failed);
+        float along = Math.Min(1, age / TryRun);
+        if (age < TryRun) return (tryFail ? 0.15f + 0.47f * along : 0.35f + 0.65f * along, false);
+        return (null, true); // only reached for a pretend failure: it stays red for a few seconds
+    }
     private readonly List<(string Label, FontAwesomeIcon Icon, string? Url)> navEntries = new();
     private string? goTo;
 
@@ -124,6 +150,12 @@ public abstract class AppWindow : Window
 
     /// <summary>Progress from 0 to 1 along the bottom of the header, or null when nothing is running.</summary>
     protected virtual float? Progress => null;
+
+    /// <summary>
+    /// Something went wrong and nothing is running: the header turns red until this is false again.
+    /// By default that is whenever the status line is red. Override it if red means something else to you.
+    /// </summary>
+    protected virtual bool Failed => Progress == null && Status.Color == Theme.Red;
 
     protected virtual ImGuiWindowFlags PageFlags => ImGuiWindowFlags.None;
 
@@ -243,9 +275,11 @@ public abstract class AppWindow : Window
         Paint.Gradient(dl, pos, pos + new Vector2(w, h), Theme.Alpha(Theme.Accent, 0.13f), Theme.Alpha(Theme.Blue, 0.015f), Theme.Px(12),
                       Minimized ? ImDrawFlags.RoundCornersAll : ImDrawFlags.RoundCornersTop);
         // The living part: aether off the crest that shows whether something is running, done or failed.
-        scene.Draw(dl, pos, w, h, pos + new Vector2(34 * s, h * 0.5f), Progress != null, Progress, Status.Color == Theme.Red);
+        var (shown, bad) = HeaderState();
+        scene.Draw(dl, pos, w, h, pos + new Vector2(34 * s, h * 0.5f), shown != null, shown, bad,
+                   Minimized ? ImDrawFlags.RoundCornersAll : ImDrawFlags.RoundCornersTop);
         if (!Minimized) dl.AddLine(pos + new Vector2(0, h), pos + new Vector2(w, h), Theme.U32(Theme.Border), 1f);
-        if (Progress is { } p)
+        if (shown is { } p)
         {
             float bottom = Minimized ? h - 1 : h + s;
             Paint.Brand(dl, pos + new Vector2(0, bottom - 3 * s), pos + new Vector2(w * Math.Clamp(p, 0, 1), bottom), 0, 1);

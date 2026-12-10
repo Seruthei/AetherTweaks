@@ -102,6 +102,12 @@ internal sealed class CommandPalette
             var l = look;
             all.Add(new Command($"Look: {l.Name}", l == Looks.Current ? "On now" : l.About, FontAwesomeIcon.Palette, () => Looks.Use(l), "theme color colour appearance style skin", 2));
         }
+        // Tucked away here on purpose, after everything else: found by typing "preview" or "test".
+        if (Looks.Motion && AppWindow.Current is { Busy: false } window)
+        {
+            all.Add(new Command("Preview: a run that finishes", "Plays it in the header. Nothing is started.", FontAwesomeIcon.Check, () => window.TryHeader(fail: false), "test try demo header animation living success done", 3));
+            all.Add(new Command("Preview: a run that fails", "Plays it in the header. Nothing is started.", FontAwesomeIcon.Times, () => window.TryHeader(fail: true), "test try demo header animation living failure error", 3));
+        }
         searched = "\0"; // the list may have changed, so match again
     }
 
