@@ -30,6 +30,7 @@ public class Configuration : IPluginConfiguration
     public MateriaStrength.Settings MateriaStrength { get; set; } = new();
     public ItemLock.Settings ItemLock { get; set; } = new();
     public QuickSell.Settings QuickSell { get; set; } = new();
+    public SendToSaddlebag.Settings SendToSaddlebag { get; set; } = new();
     public CompletionData Completion { get; set; } = new();
 
     /// <summary>The Checklists page (not a tweak; always available).</summary>

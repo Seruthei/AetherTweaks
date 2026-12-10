@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Runtime.InteropServices;
 using Dalamud.Game.Gui.ContextMenu;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
@@ -32,19 +31,20 @@ public sealed unsafe class QuickSell : Tweak
 
         /// <summary>Where a taken-down listing goes: true = the retainer's bags, false = yours.</summary>
         public bool ReturnToRetainer { get; set; } = true;
+
+        /// <summary>The keys to hold while right-clicking.</summary>
+        public ClickShortcut Shortcut { get; set; } = new(false, true, false);
     }
 
     /// <summary>Menu entries this tweak may choose, in order of preference.</summary>
     private static readonly string[] Entries = { "Sell", "Put Up for Sale", "Have Retainer Sell Items" };
     private static readonly string[] MarketEntries = { "Put Up for Sale" };
 
-    private const int VkShift = 0x10;
-
     public override string Key => "QuickSell";
-    public override string Name => "Shift + Right-Click to Sell";
+    public override string Name => "Quick Sell (Shift + Right-Click)";
     public override string Category => "Inventory";
     public override string Description =>
-        "Hold Shift and right-click an item in your bags to sell it: to a shop, through your retainer, or onto the market when a retainer's sell list is open. On the sell list itself, it takes a listing down. Items locked with \"Lock in Place\" are never sold this way.";
+        "Hold Shift (or the keys you choose) and right-click an item in your bags to sell it: to a shop, through your retainer, or onto the market when a retainer's sell list is open. On the sell list itself, it takes a listing down. Items locked with \"Lock in Place\" are never sold this way.";
     public override bool HasSettings => true;
 
     private Settings S => Config.QuickSell;
@@ -79,7 +79,7 @@ public sealed unsafe class QuickSell : Tweak
     {
         if (reopening) return; // our own second menu: pending already knows about it
         pending = null;
-        if (!IsDown(VkShift)) return;
+        if (!S.Shortcut.Held()) return;
         if (args.MenuType != ContextMenuType.Inventory || args.Target is not MenuTargetInventory inv) return;
         if (inv.TargetItem is not { } item || item.IsEmpty) return;
         var bag = (InventoryType)(int)item.ContainerType;
@@ -96,7 +96,7 @@ public sealed unsafe class QuickSell : Tweak
 
             // A menu that just opened over the sell list, while Shift is held, not from your bags.
             var visible = menu != null;
-            if (visible && !menuWasVisible && pending == null && S.MarketTab && IsDown(VkShift) && SellListOpen())
+            if (visible && !menuWasVisible && pending == null && S.MarketTab && S.Shortcut.Held() && SellListOpen())
                 listingPending = DateTime.UtcNow;
             menuWasVisible = visible;
 
@@ -207,12 +207,6 @@ public sealed unsafe class QuickSell : Tweak
                        && mine.Any(l => l.Page == page && l.Slot == slot);
     }
 
-    [DllImport("user32.dll")]
-    private static extern short GetAsyncKeyState(int key);
-
-    /// <summary>The physical key state (the game's own copy can miss Shift while a click is handled).</summary>
-    private static bool IsDown(int key) => GetAsyncKeyState(key) < 0;
-
     private static AtkUnitBase* GetVisible(string name)
     {
         var ptr = Services.GameGui.GetAddonByName(name);
@@ -236,8 +230,12 @@ public sealed unsafe class QuickSell : Tweak
 
     public override void DrawSettings(SettingsForm f)
     {
+        f.Select("Shortcut", S.Shortcut.IndexIn(false), v => S.Shortcut.SetFrom(v, false), ClickShortcut.Options(false),
+                 "The keys to hold while right-clicking an item.");
+        if (S.Shortcut.SameAs(Config.SendToSaddlebag.Shortcut) && Config.EnabledTweaks.Contains("SendToSaddlebag"))
+            f.Note("Send to Saddlebag uses the same shortcut, so choose a different one for one of them.", Theme.Amber);
         f.Toggle("Market tab: put up for sale and take down", S.MarketTab, v => S.MarketTab = v,
-                 "With a retainer's sell list open, Shift + right-click on an item in your bags puts it up for sale (never sells it), "
+                 "With a retainer's sell list open, the shortcut on an item in your bags puts it up for sale (never sells it), "
                  + "and on an item in the sell list it takes the listing down.");
         if (S.MarketTab)
             f.Choice("Taken-down items go to", S.ReturnToRetainer ? 0 : 1, v => S.ReturnToRetainer = v == 0,
