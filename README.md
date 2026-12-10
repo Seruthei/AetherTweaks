@@ -40,7 +40,7 @@ switched off; turn on the ones you want.
 | Materia Strength | Inventory | Shows what each materia gives (like +54) on its icon. The strongest for that stat stands out with a gold border (or pick another look), amber is the strongest for the last overmeld slots, red the rest. Filters flag the kinds and levels you're looking for with a green tick or red X. |
 | Split Stack Into Singles | Inventory | Adds a button to "Remove how many from stack?" that splits the whole stack into stacks of 1. |
 | Lock Items in Place | Inventory | Right-click an item in your bags and lock it: sorting leaves it in its square, while everything else sorts around it. You can still move it yourself, and it stays locked there. A small padlock marks locked items. Kept per character. |
-| Shift + Right-Click to Sell | Inventory | Hold Shift and right-click an item in your bags to sell it: to a shop, through your retainer, or onto the market when a retainer's sell list is open (the price window opens). Locked items are never sold this way. |
+| Shift + Right-Click to Sell | Inventory | Hold Shift and right-click an item in your bags to sell it: to a shop, through your retainer, or onto the market when a retainer's sell list is open (the price window opens). On the sell list, it takes a listing down, back to your retainer's bags or yours (your choice). Locked items are never sold this way. |
 | Combine Stacks | Inventory | Right-click menu entry that merges all partial stacks of an item in that inventory. |
 | Move to Bag Hotkeys | Inventory | Hover an item and press Ctrl+1 to Ctrl+4 (adjustable) to move it to that bag. |
 | Character Window: Open on Classes/Jobs | General | The Character window opens on Classes/Jobs the first time after login. |

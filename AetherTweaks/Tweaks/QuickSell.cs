@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
 using Dalamud.Game.Gui.ContextMenu;
@@ -6,6 +7,7 @@ using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
+using AetherTweaks.UI;
 
 namespace AetherTweaks.Tweaks;
 
@@ -15,11 +17,26 @@ namespace AetherTweaks.Tweaks;
 /// put up for sale (the game's price window opens). This lets the game open its own item menu as usual
 /// and then chooses that entry in it, so the game's own checks and confirmations still happen. With
 /// none of those open, the menu just opens as normal.
+///
+/// With "Market tab" on and the retainer's sell list open, Shift + right-click on an item in your bags
+/// always puts it up for sale, and on an item in the sell list it takes the listing down, back to the
+/// retainer's bags or yours.
 /// </summary>
 public sealed unsafe class QuickSell : Tweak
 {
+    [Serializable]
+    public class Settings
+    {
+        /// <summary>With the retainer's sell list open: bags put up for sale, listings are taken down.</summary>
+        public bool MarketTab { get; set; } = true;
+
+        /// <summary>Where a taken-down listing goes: true = the retainer's bags, false = yours.</summary>
+        public bool ReturnToRetainer { get; set; } = true;
+    }
+
     /// <summary>Menu entries this tweak may choose, in order of preference.</summary>
     private static readonly string[] Entries = { "Sell", "Put Up for Sale", "Have Retainer Sell Items" };
+    private static readonly string[] MarketEntries = { "Put Up for Sale" };
 
     private const int VkShift = 0x10;
 
@@ -27,10 +44,19 @@ public sealed unsafe class QuickSell : Tweak
     public override string Name => "Shift + Right-Click to Sell";
     public override string Category => "Inventory";
     public override string Description =>
-        "Hold Shift and right-click an item in your bags to sell it: to a shop, through your retainer, or onto the market when a retainer's sell list is open. Items locked with \"Lock in Place\" are never sold this way.";
+        "Hold Shift and right-click an item in your bags to sell it: to a shop, through your retainer, or onto the market when a retainer's sell list is open. On the sell list itself, it takes a listing down. Items locked with \"Lock in Place\" are never sold this way.";
+    public override bool HasSettings => true;
 
-    /// <summary>A Shift + right-click menu waiting to appear, and when it was opened.</summary>
-    private DateTime? pending;
+    private Settings S => Config.QuickSell;
+
+    /// <summary>A Shift + right-click on an item in your bags, waiting for its menu.</summary>
+    private (DateTime At, InventoryType Bag, int Slot, bool Reopened)? pending;
+
+    /// <summary>A Shift + right-click on a sell-list listing, waiting for its menu.</summary>
+    private DateTime? listingPending;
+
+    private bool menuWasVisible;
+    private bool reopening;
 
     private IContextMenu? contextMenu;
 
@@ -46,55 +72,131 @@ public sealed unsafe class QuickSell : Tweak
         if (contextMenu != null) contextMenu.OnMenuOpened -= OnMenuOpened;
         Services.Framework.Update -= OnUpdate;
         pending = null;
+        listingPending = null;
     }
 
     private void OnMenuOpened(IMenuOpenedArgs args)
     {
+        if (reopening) return; // our own second menu: pending already knows about it
         pending = null;
         if (!IsDown(VkShift)) return;
         if (args.MenuType != ContextMenuType.Inventory || args.Target is not MenuTargetInventory inv) return;
         if (inv.TargetItem is not { } item || item.IsEmpty) return;
-        if (IsLocked((int)item.ContainerType - (int)InventoryType.Inventory1, (int)item.InventorySlot)) return;
-        pending = DateTime.UtcNow; // the game fills the menu now; it can be clicked once it's on screen
+        var bag = (InventoryType)(int)item.ContainerType;
+        var slot = (int)item.InventorySlot;
+        if (IsLocked((int)bag - (int)InventoryType.Inventory1, slot)) return;
+        pending = (DateTime.UtcNow, bag, slot, false); // the game fills the menu now; it can be clicked once it's on screen
     }
 
     private void OnUpdate(IFramework framework)
     {
-        if (pending is not { } since) return;
         try
         {
-            if (DateTime.UtcNow - since > TimeSpan.FromSeconds(1)) { pending = null; return; }
-
             var menu = GetVisible("ContextMenu");
-            if (menu == null || !menu->IsReady) return;
-            pending = null;
 
-            var index = EntryIndex();
-            if (index < 0) return; // nowhere to sell: leave the menu for the player
-            FireInts(menu, 0, index, 0, 0, 0);
+            // A menu that just opened over the sell list, while Shift is held, not from your bags.
+            var visible = menu != null;
+            if (visible && !menuWasVisible && pending == null && S.MarketTab && IsDown(VkShift) && SellListOpen())
+                listingPending = DateTime.UtcNow;
+            menuWasVisible = visible;
+
+            if (pending is { } p) OnBagMenu(menu, p);
+            if (listingPending is { } since) OnListingMenu(menu, since);
         }
         catch (Exception ex)
         {
             pending = null;
+            listingPending = null;
+            reopening = false;
             Services.Log.Error(ex, "[QuickSell] Error");
         }
     }
 
-    /// <summary>Where the first wanted selling entry is in the open item menu, or -1.</summary>
-    private static int EntryIndex()
+    private void OnBagMenu(AtkUnitBase* menu, (DateTime At, InventoryType Bag, int Slot, bool Reopened) p)
     {
+        if (DateTime.UtcNow - p.At > TimeSpan.FromSeconds(1)) { pending = null; return; }
+        if (menu == null || !menu->IsReady) return;
+        pending = null;
+
+        var market = S.MarketTab && SellListOpen();
+        var index = AgentEntryIndex(market ? MarketEntries : Entries);
+        if (index >= 0) { FireInts(menu, 0, index, 0, 0, 0); return; }
+        if (!market || p.Reopened) return; // nowhere to sell: leave the menu for the player
+
+        // The game didn't offer "Put Up for Sale" here: open the menu the way the sell list does.
         var ctx = AgentInventoryContext.Instance();
-        if (ctx == null) return -1;
-        foreach (var wanted in Entries)
-            for (var i = 0; i < ctx->ContextItemCount; i++)
-            {
-                var v = ctx->EventParams[ctx->ContexItemStartIndex + i];
-                if (v.Type is not (AtkValueType.String or AtkValueType.ManagedString or AtkValueType.ConstString)) continue;
-                var label = Dalamud.Memory.MemoryHelper.ReadSeStringNullTerminated((nint)v.String.Value).TextValue;
-                if (string.Equals(label.Trim(), wanted, StringComparison.OrdinalIgnoreCase)) return i;
-            }
+        var retainer = AgentModule.Instance()->GetAgentByInternalId(AgentId.Retainer);
+        if (ctx == null || retainer == null) return;
+        menu->Close(true);
+        reopening = true;
+        try { ctx->OpenForItemSlot(p.Bag, p.Slot, 0, retainer->GetAddonId()); }
+        finally { reopening = false; }
+        pending = (DateTime.UtcNow, p.Bag, p.Slot, true);
+        menuWasVisible = false;
+    }
+
+    private void OnListingMenu(AtkUnitBase* menu, DateTime since)
+    {
+        if (DateTime.UtcNow - since > TimeSpan.FromSeconds(1)) { listingPending = null; return; }
+        if (menu == null || !menu->IsReady) return;
+        listingPending = null;
+
+        var labels = MenuLabels(menu);
+        var where = S.ReturnToRetainer ? "Retainer" : "Inventory";
+        var index = labels.FindIndex(l => l.Contains("Return", StringComparison.OrdinalIgnoreCase)
+                                          && l.Contains(where, StringComparison.OrdinalIgnoreCase));
+        if (index >= 0) FireInts(menu, 0, index, 0, 0, 0);
+    }
+
+    private static bool SellListOpen() => GetVisible("RetainerSellList") != null;
+
+    // ------------------------------------------------------------------ reading menus
+
+    /// <summary>Where the first wanted entry is in the open item menu (from your bags), or -1.</summary>
+    private static int AgentEntryIndex(string[] wanted)
+    {
+        var labels = AgentLabels();
+        foreach (var w in wanted)
+        {
+            var i = labels.FindIndex(l => string.Equals(l.Trim(), w, StringComparison.OrdinalIgnoreCase));
+            if (i >= 0) return i;
+        }
         return -1;
     }
+
+    private static List<string> AgentLabels()
+    {
+        var list = new List<string>();
+        var ctx = AgentInventoryContext.Instance();
+        if (ctx == null) return list;
+        for (var i = 0; i < ctx->ContextItemCount; i++)
+            list.Add(Read(ctx->EventParams[ctx->ContexItemStartIndex + i]));
+        return list;
+    }
+
+    /// <summary>
+    /// The open menu's entries, read from the window itself: [0] is how many, and the texts follow a flag at [7]
+    /// (seen on the sell list's menu: "&lt;Bool&gt; | Adjust Price | Return to Retainer | ..."). The flag isn't an entry,
+    /// so it's skipped, or every click would land one entry too far down.
+    /// </summary>
+    private static List<string> MenuLabels(AtkUnitBase* menu)
+    {
+        var list = new List<string>();
+        if (menu->AtkValuesCount < 9) return list;
+        var count = (int)menu->AtkValues[0].UInt;
+        var first = IsText(menu->AtkValues[7]) ? 7 : 8;
+        for (var i = 0; i < count && first + i < menu->AtkValuesCount; i++)
+            list.Add(Read(menu->AtkValues[first + i]));
+        return list;
+    }
+
+    private static bool IsText(AtkValue v) =>
+        v.Type is AtkValueType.String or AtkValueType.ManagedString or AtkValueType.ConstString;
+
+    private static string Read(AtkValue v) =>
+        IsText(v) ? Dalamud.Memory.MemoryHelper.ReadSeStringNullTerminated((nint)v.String.Value).TextValue : $"<{v.Type}>";
+
+    // ------------------------------------------------------------------ helpers
 
     /// <summary>True for an item that "Lock Items in Place" has locked (only while that tweak is on).</summary>
     private bool IsLocked(int page, int slot)
@@ -128,5 +230,17 @@ public sealed unsafe class QuickSell : Tweak
             values[i].SetInt(ints[i]);
         }
         addon->FireCallback((uint)ints.Length, values, true);
+    }
+
+    // ------------------------------------------------------------------ settings
+
+    public override void DrawSettings(SettingsForm f)
+    {
+        f.Toggle("Market tab: put up for sale and take down", S.MarketTab, v => S.MarketTab = v,
+                 "With a retainer's sell list open, Shift + right-click on an item in your bags puts it up for sale (never sells it), "
+                 + "and on an item in the sell list it takes the listing down.");
+        if (S.MarketTab)
+            f.Choice("Taken-down items go to", S.ReturnToRetainer ? 0 : 1, v => S.ReturnToRetainer = v == 0,
+                     new[] { "Retainer's bags", "Your bags" }, sub: true);
     }
 }

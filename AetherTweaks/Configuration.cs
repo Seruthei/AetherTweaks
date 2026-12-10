@@ -29,6 +29,7 @@ public class Configuration : IPluginConfiguration
     public RegisteredItems.Settings RegisteredItems { get; set; } = new();
     public MateriaStrength.Settings MateriaStrength { get; set; } = new();
     public ItemLock.Settings ItemLock { get; set; } = new();
+    public QuickSell.Settings QuickSell { get; set; } = new();
     public CompletionData Completion { get; set; } = new();
 
     /// <summary>The Checklists page (not a tweak; always available).</summary>
