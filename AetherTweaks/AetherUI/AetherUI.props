@@ -15,4 +15,13 @@
     <Using Include="AetherUI" />
   </ItemGroup>
 
+  <!-- For blurred glass (Backdrop.cs), which talks to the graphics card. It ships with Dalamud, so it isn't copied. -->
+  <PropertyGroup>
+    <AetherUIDalamud Condition="'$(DalamudLibPath)' != ''">$(DalamudLibPath)</AetherUIDalamud>
+    <AetherUIDalamud Condition="'$(AetherUIDalamud)' == ''">$(AppData)\XIVLauncher\addon\Hooks\dev\</AetherUIDalamud>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="TerraFX.Interop.Windows" HintPath="$(AetherUIDalamud)TerraFX.Interop.Windows.dll" Private="false" />
+  </ItemGroup>
+
 </Project>

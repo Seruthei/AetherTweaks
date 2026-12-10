@@ -15,6 +15,7 @@ public sealed class MainWindow : AppWindow
     private const string DisabledCategory = "Disabled";
     private const string ChecklistsCategory = "Checklists";
     private const string CompletionCategory = "Completion";
+    private const string AppearanceCategory = "Appearance";
 
     private readonly TweakManager manager;
     private readonly ChecklistView checklists;
@@ -34,6 +35,17 @@ public sealed class MainWindow : AppWindow
 
     protected override (string Text, Vector4 Color) Status =>
         ($"{manager.Tweaks.Count(t => t.Enabled)} of {manager.Tweaks.Count} tweaks enabled", Theme.TextMuted);
+
+    /// <summary>Every tweak is in the "find anything" box: picking one shows it, ready to switch or set up.</summary>
+    protected override void Commands(CommandList list)
+    {
+        foreach (var t in manager.Tweaks)
+        {
+            var tweak = t;
+            list.Add(tweak.Name, CategoryIcon(tweak.Category), () => { selectedCategory = AllCategory; search = tweak.Name; },
+                     $"{tweak.Category}  ·  {(tweak.Enabled ? "on" : "off")}", "tweak " + tweak.Description);
+        }
+    }
 
     protected override void DrawActions()
     {
@@ -110,6 +122,9 @@ public sealed class MainWindow : AppWindow
         Entry(ChecklistsCategory, FontAwesomeIcon.Tasks, checklists.OpenCount);
         Entry(CompletionCategory, FontAwesomeIcon.Trophy, completion.OpenCount);
 
+        NavSection("Window");
+        if (Nav(AppearanceCategory, FontAwesomeIcon.Palette, selectedCategory == AppearanceCategory)) selectedCategory = AppearanceCategory;
+
         if (SupportLinks.Active.Length == 0) return;
         NavSection("Support");
         foreach (var (label, url) in SupportLinks.Active)
@@ -138,6 +153,14 @@ public sealed class MainWindow : AppWindow
     {
         if (selectedCategory == ChecklistsCategory) { checklists.Draw(width, search); return; }
         if (selectedCategory == CompletionCategory) { completion.Draw(width, search); return; }
+        if (selectedCategory == AppearanceCategory)
+        {
+            Widgets.PageTitle(AppearanceCategory, "How every AetherTweaks window looks.");
+            Widgets.BeginCard(width);
+            Looks.Picker();
+            Widgets.EndCard();
+            return;
+        }
 
         Widgets.PageTitle(selectedCategory);
         var tweaks = manager.Tweaks.Where(MatchesFilter).ToList();

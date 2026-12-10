@@ -181,15 +181,17 @@ public static partial class Widgets
     }
 
     /// <summary>A small card with a big number and what it counts.</summary>
-    public static void StatTile(string label, string value, Vector4 color, float width)
+    public static void StatTile(string label, string value, Vector4 color, float width, bool lead = false)
     {
         var dl = ImGui.GetWindowDrawList();
         var p = ImGui.GetCursorScreenPos();
         float lh = ImGui.GetTextLineHeight(), big, pad = Theme.Px(13);
-        using (Fonts.Push(TextSize.Title, value)) big = ImGui.GetTextLineHeight();
+        using (Fonts.PushGame(GameFace.Number, value)) big = ImGui.GetTextLineHeight();
         var size = new Vector2(width, big + lh + Theme.Px(22));
         Panel(dl, p, p + size);
-        using (Fonts.Push(TextSize.Title, value)) dl.AddText(p + new Vector2(pad, Theme.Px(9)), Theme.U32(color), Fit(value, width - pad * 2));
+        // The lead tile is the number the page is about: it gets the look's color washed over it.
+        if (lead) Paint.Gradient(dl, p, p + size, Theme.Alpha(Theme.GradientA, 0.26f), Theme.Alpha(Theme.GradientB, 0.05f), Theme.Rounding);
+        using (Fonts.PushGame(GameFace.Number, value)) dl.AddText(p + new Vector2(pad, Theme.Px(9)), Theme.U32(color), Fit(value, width - pad * 2));
         dl.AddText(p + new Vector2(pad, Theme.Px(12) + big), Theme.U32(Theme.TextMuted), Fit(label, width - pad * 2));
         ImGui.Dummy(size);
     }

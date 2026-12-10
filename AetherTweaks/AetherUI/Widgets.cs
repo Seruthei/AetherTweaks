@@ -28,6 +28,13 @@ public static partial class Widgets
     // the page have an edge of their own, so there ImGui's way is right.
     private static void WrapToCard(string text)
     {
+        if (CellRight > 0)
+        {
+            ImGui.PushTextWrapPos(CellRight - ImGui.GetWindowPos().X + ImGui.GetScrollX());
+            ImGui.TextUnformatted(text);
+            ImGui.PopTextWrapPos();
+            return;
+        }
         float edge = CardStack.Count > 0 ? CardInnerRight : pageRight;
         if (edge <= 0 || pageWindow != WindowId || ImGui.TableGetColumnCount() > 0)
         {
@@ -38,6 +45,9 @@ public static partial class Widgets
         ImGui.TextUnformatted(text);
         ImGui.PopTextWrapPos();
     }
+
+    /// <summary>Set by DataTable while it draws a cell: where that cell ends (screen X), so text wraps there.</summary>
+    internal static float CellRight;
 
     private static float pageRight;
     private static nint pageWindow;
@@ -157,6 +167,22 @@ public static partial class Widgets
         return continues && line > h + 0.5f && line <= ImGui.GetFrameHeight() + 1 ? line : h;
     }
 
+    /// <summary>Set by DataTable with CellRight: where the cell's first line of text starts (screen Y).</summary>
+    internal static float CellTop;
+
+    /// <summary>
+    /// A control a little taller than text that starts a table cell is moved up by half the difference, so it
+    /// sits level with the text in the cells beside it.
+    /// </summary>
+    private static void LevelInCell(float h)
+    {
+        if (CellRight <= 0) return;
+        var at = ImGui.GetCursorScreenPos();
+        float over = h - ImGui.GetTextLineHeight();
+        if (MathF.Abs(at.Y - CellTop) < 0.5f && over > 0.5f && h <= ImGui.GetFrameHeight() + 1)
+            ImGui.SetCursorScreenPos(at - new Vector2(0, MathF.Round(over * 0.5f)));
+    }
+
     private static string Display(string label)
     {
         int i = label.IndexOf("##", StringComparison.Ordinal);
@@ -179,6 +205,7 @@ public static partial class Widgets
         float h = small ? lh + Theme.Px(6) : ImGui.GetFrameHeight();
         float w = width > 0 ? width : ButtonWidth(label, small, icon);
         var size = new Vector2(w, h);
+        LevelInCell(h);
         var pos = ImGui.GetCursorScreenPos();
         float line = OnLine(h);
         pos.Y += MathF.Round((line - h) * 0.5f);
@@ -200,7 +227,7 @@ public static partial class Widgets
         }
         else if (kind == ButtonKind.Primary)
         {
-            fg = Theme.White;
+            fg = Theme.OnAccent;
             Paint.Brand(dl, pos, pos + size, r, held ? 0 : t);
         }
         else
@@ -256,6 +283,7 @@ public static partial class Widgets
     {
         if (size <= 0) size = IconSize;
         var dl = ImGui.GetWindowDrawList();
+        LevelInCell(size);
         var pos = ImGui.GetCursorScreenPos();
         float line = OnLine(size);
         pos.Y += MathF.Round((line - size) * 0.5f);
@@ -317,6 +345,14 @@ public static partial class Widgets
         return clicked;
     }
 
+    /// <summary>A small round magnifying glass.</summary>
+    public static bool FindButton(string id, float size)
+    {
+        bool clicked = RoundButton(id, size, out var c, out var color);
+        Fonts.Icon(ImGui.GetWindowDrawList(), FontAwesomeIcon.Search, c, color, 0.72f);
+        return clicked;
+    }
+
     /// <summary>A dash, or a small window outline when already minimized.</summary>
     public static bool MinimizeButton(string id, float size, bool minimized)
     {
@@ -351,7 +387,7 @@ public static partial class Widgets
         var max = pos + new Vector2(w, h);
         dl.AddRectFilled(pos, max, Theme.U32(hovered ? Theme.Mix(Theme.ToggleOff, Theme.White, 0.08f) : Theme.ToggleOff), h * 0.5f);
         if (t > 0) Paint.Brand(dl, pos, max, h * 0.5f, hovered ? 1 : 0, t);
-        dl.AddCircleFilled(new Vector2(pos.X + h * 0.5f + (w - h) * t, pos.Y + h * 0.5f), h * 0.5f - Theme.Px(3), Theme.U32(Theme.Mix(Theme.TextMuted, Theme.White, 0.4f + 0.6f * t)), 24);
+        dl.AddCircleFilled(new Vector2(pos.X + h * 0.5f + (w - h) * t, pos.Y + h * 0.5f), h * 0.5f - Theme.Px(3), Theme.U32(Theme.Mix(Theme.Mix(Theme.TextMuted, Theme.White, 0.4f), Theme.OnAccent, t)), 24);
         return clicked;
     }
 
@@ -381,7 +417,7 @@ public static partial class Widgets
         if (on)
         {
             Paint.Brand(dl, min, max, Theme.Px(4), hovered ? 1 : 0);
-            var white = Theme.U32(Theme.White);
+            var white = Theme.U32(Theme.OnAccent);
             var bend = pos + new Vector2(0.44f, 0.70f) * size;
             dl.AddLine(pos + new Vector2(0.27f, 0.52f) * size, bend, white, Theme.Px(2));
             dl.AddLine(bend, pos + new Vector2(0.75f, 0.32f) * size, white, Theme.Px(2));
@@ -442,7 +478,7 @@ public static partial class Widgets
             if (hovered) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
             var text = Fit(options[i], cell - Theme.Px(8));
             var ts = ImGui.CalcTextSize(text);
-            var col = i == selected ? Theme.White : !can ? Theme.Alpha(Theme.TextFaint, 0.6f) : hovered ? Theme.Text : Theme.TextMuted;
+            var col = i == selected ? Theme.OnAccent : !can ? Theme.Alpha(Theme.TextFaint, 0.6f) : hovered ? Theme.Text : Theme.TextMuted;
             dl.AddText(new Vector2(MathF.Round(p.X + (cell - ts.X) * 0.5f), MathF.Round(p.Y + (h - ts.Y) * 0.5f)), Theme.U32(col), text);
         }
         ImGui.SetCursorScreenPos(pos);

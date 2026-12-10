@@ -77,6 +77,12 @@ public sealed class SettingsForm
         return anyMatch;
     }
 
+    private readonly HashSet<(string Nav, string Section)> learned = new();
+    private string? learning;
+
+    /// <summary>Puts this in the search box, so the page shows just what matches it.</summary>
+    public void Find(string text) => search = text;
+
     /// <summary>Empties the search box: for a form shared by several pages, when another page opens.</summary>
     public void ClearSearch() => (search, split, words) = ("", "", []);
 
@@ -94,6 +100,14 @@ public sealed class SettingsForm
     public void Section(string title, FontAwesomeIcon icon, Action rows, string? help = null, bool open = true)
     {
         sectionTitle = title;
+        // The first time a section is shown, its rows are read once without drawing them (folded or not),
+        // so the window's "find anything" box can find each setting.
+        if (AppWindow.Current?.SelectedNav is { } nav && learned.Add((nav, title)))
+        {
+            (learning, probing) = (nav, true);
+            try { rows(); }
+            finally { (learning, probing) = (null, false); }
+        }
         sectionMatches = !Searching || Hit(title, null, null);
         if (!sectionMatches)
         {
@@ -116,6 +130,12 @@ public sealed class SettingsForm
         ImGui.PopID();
     }
 
+    /// <summary>The card where the player picks a look. One line on a plugin's settings page; it saves itself.</summary>
+    public void Appearance(bool open = false) =>
+        Section("Appearance", FontAwesomeIcon.Palette,
+                () => Custom("look looks theme color colour glow appearance style skin", () => { Looks.Picker(); return false; }),
+                "How every window of this plugin looks.", open);
+
     /// <summary>Every word typed has to be somewhere in these, in any order: "price retainer" finds "Retainer price".</summary>
     private bool Hit(string a, string? b, string? c)
     {
@@ -128,8 +148,13 @@ public sealed class SettingsForm
     }
 
     /// <summary>Whether to draw a row with this text right now.</summary>
-    private bool Show(string label, string? help)
+    private bool Show(string label, string? help, bool named = true)
     {
+        if (learning != null)
+        {
+            if (named) CommandPalette.Learn(this, learning, sectionTitle, label, help);
+            return false;
+        }
         bool hit = !Searching || sectionMatches || Hit(label, help, sectionTitle);
         if (!probing) return hit;
         anyMatch |= hit;
@@ -185,7 +210,7 @@ public sealed class SettingsForm
     /// <summary>Anything else. It's found by its keywords. Return true if a setting changed.</summary>
     public void Custom(string keywords, Func<bool> draw)
     {
-        if (Show(keywords, null) && draw()) changed = true;
+        if (Show(keywords, null, named: false) && draw()) changed = true;
     }
 
     private void Changed(Action set)

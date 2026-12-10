@@ -71,6 +71,16 @@ English and haven't been tested there:
   them another way, it can only learn the time when you start an action yourself.
 - **Desynthesis XP Highlight** can't find its line in Japanese tooltips, which have no "Desynthesizable:" label.
 
+## Make it yours
+
+Open **Appearance** in the sidebar.
+
+- **Looks**: Aether, Abyss, Ember, Grove, Sakura or Graphite. One click changes every color in the window.
+- **Glass**: a solid window, glass the game shows through, or blurred glass that softens the game behind it so text stays easy to read.
+- **Living header**: light drifts off the crest at the top of the window. Turn it off if you'd rather it held still.
+
+The magnifying glass at the top of the window finds any tweak or page as you type.
+
 ## Build it yourself (Windows)
 
 Only needed if you want to change the code. Turn off the installed version first, so you don't run both.

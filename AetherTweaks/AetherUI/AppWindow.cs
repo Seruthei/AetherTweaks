@@ -32,6 +32,40 @@ public abstract class AppWindow : Window
     private bool firstNav;
     private Exception? failed;
 
+    // The "find anything" box, and what it needs from the sidebar.
+    private readonly CommandPalette palette = new();
+    private readonly HeaderScene scene = new();
+
+    /// <summary>One burst of light from the crest, for a moment worth marking. A finished run does it by itself.</summary>
+    protected void Celebrate() => scene.Burst();
+    private readonly List<(string Label, FontAwesomeIcon Icon, string? Url)> navEntries = new();
+    private string? goTo;
+
+    /// <summary>The window being drawn right now, so a settings form knows where it is.</summary>
+    internal static AppWindow? Current { get; private set; }
+
+    /// <summary>The sidebar entry that's selected.</summary>
+    internal string? SelectedNav { get; private set; }
+
+    /// <summary>
+    /// Add what the "find anything" box can do besides opening pages and finding settings:
+    /// list.Add("Start a run", FontAwesomeIcon.Play, () => runner.Start()).
+    /// </summary>
+    protected virtual void Commands(CommandList list) { }
+
+    /// <summary>The "find anything" box is showing.</summary>
+    public bool PaletteOpen => palette.IsOpen;
+
+    /// <summary>Opens the "find anything" box.</summary>
+    public void OpenPalette()
+    {
+        SetMinimized(false);
+        palette.Open();
+    }
+
+    /// <summary>Opens the page of this sidebar entry, as if it had been clicked.</summary>
+    protected void GoTo(string navLabel) => goTo = navLabel;
+
     protected AppWindow(string title, string id, Vector2 size, Vector2 smallest) : base($"{title}###{id}", Chrome)
     {
         this.title = title;
@@ -136,6 +170,7 @@ public abstract class AppWindow : Window
         Widgets.Reset();
         // The window itself has no padding, but its menus and tooltips should.
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Theme.Px(12, 10));
+        Current = this;
         try
         {
             Tick();
@@ -143,14 +178,59 @@ public abstract class AppWindow : Window
             if (!Minimized) { if (resizeTo == null) fullSize = size; }
             else fullSize.X = size.X;
 
+            if (Looks.Glass != Glass.Solid) DrawGlass();
+            if (Looks.Glow && !Minimized)
+            {
+                // One wide, faint light in the look's color, falling from above the header. Wide and faint
+                // enough that it's a wash over the top of the window and never a patch on an empty page.
+                var dl = ImGui.GetWindowDrawList();
+                Vector2 at = ImGui.GetWindowPos(), all = ImGui.GetWindowSize();
+                Paint.Glow(dl, at + new Vector2(all.X * 0.5f, -all.X * 0.28f), all.X * 0.62f, Theme.GradientA, 0.11f);
+            }
             DrawHeader();
             if (Minimized) return;
             DrawSidebar();
             ImGui.SameLine(0, 0);
             DrawContent();
+            palette.Draw(navEntries, Commands, GoTo, HeaderHeight + Theme.Px(22));
             Toasts.Render();
         }
-        finally { ImGui.PopStyleVar(); }
+        finally
+        {
+            Current = null;
+            ImGui.PopStyleVar();
+        }
+    }
+
+    /// <summary>
+    /// What makes the window glass: the game behind it (blurred, when that's chosen and can be had), the
+    /// look's own tint over that, a sheen across the top and a lit edge.
+    /// </summary>
+    private void DrawGlass()
+    {
+        var dl = ImGui.GetWindowDrawList();
+        Vector2 at = ImGui.GetWindowPos(), size = ImGui.GetWindowSize(), end = at + size;
+        float round = Theme.Px(12);
+
+        if (Looks.Glass == Glass.Blurred)
+        {
+            // The window is left clear for this (see Looks.Use), so its backing is drawn here.
+            var screen = ImGui.GetMainViewport();
+            bool blurred = ImGui.GetWindowViewport().ID == screen.ID && Backdrop.Update();
+            if (blurred)
+            {
+                var whole = Backdrop.Size;
+                dl.AddImageRounded(new ImTextureID(Backdrop.Picture), at, end, (at - screen.Pos) / whole, (end - screen.Pos) / whole,
+                                   Theme.U32(Theme.White), round);
+            }
+            dl.AddRectFilled(at, end, Theme.U32(Looks.Current.Background with { W = blurred ? 0.56f : 0.70f }), round);
+        }
+
+        // Light catches the top of a pane and its edge.
+        uint lit = Theme.U32(Theme.Alpha(Theme.White, 0.06f)), none = Theme.U32(Theme.Alpha(Theme.White, 0f));
+        dl.AddRectFilledMultiColor(at + new Vector2(round, 2), at + new Vector2(size.X - round, Math.Min(size.Y, Theme.Px(150))), lit, lit, none, none);
+        dl.AddRect(at + new Vector2(1, 1), end - new Vector2(1, 1), Theme.U32(Theme.Alpha(Theme.White, 0.10f)), round, ImDrawFlags.None, 1f);
+        dl.AddLine(at + new Vector2(round, 1), new Vector2(end.X - round, at.Y + 1), Theme.U32(Theme.Alpha(Theme.White, 0.22f)), 1f);
     }
 
     private void DrawHeader()
@@ -162,6 +242,8 @@ public abstract class AppWindow : Window
         // A hint of the brand colors behind the logo, fading out across the header.
         Paint.Gradient(dl, pos, pos + new Vector2(w, h), Theme.Alpha(Theme.Accent, 0.13f), Theme.Alpha(Theme.Blue, 0.015f), Theme.Px(12),
                       Minimized ? ImDrawFlags.RoundCornersAll : ImDrawFlags.RoundCornersTop);
+        // The living part: aether off the crest that shows whether something is running, done or failed.
+        scene.Draw(dl, pos, w, h, pos + new Vector2(34 * s, h * 0.5f), Progress != null, Progress, Status.Color == Theme.Red);
         if (!Minimized) dl.AddLine(pos + new Vector2(0, h), pos + new Vector2(w, h), Theme.U32(Theme.Border), 1f);
         if (Progress is { } p)
         {
@@ -171,8 +253,11 @@ public abstract class AppWindow : Window
         DrawLogo(dl, pos + new Vector2(34 * s, h * 0.5f), 17 * s);
 
         // Minimize and close, then the plugin's buttons to the left of them.
-        float round = 28 * s, right = w - 14 * s - round * 2 - 2 * s;
+        float round = 28 * s, right = w - 14 * s - round * 3 - 4 * s;
         ImGui.SetCursorPos(new Vector2(right, (h - round) * 0.5f));
+        if (Widgets.FindButton("##find", round)) OpenPalette();
+        Widgets.Tip("Find a page, a setting or something to do");
+        ImGui.SameLine(0, 2 * s);
         if (Widgets.MinimizeButton("##minimize", round, Minimized)) SetMinimized(!Minimized);
         ImGui.SameLine(0, 2 * s);
         if (Widgets.CloseButton("##close", round)) IsOpen = false;
@@ -190,10 +275,10 @@ public abstract class AppWindow : Window
         if (unknown) ImGui.PopStyleVar();
 
         float titleH, textX = 64 * s;
-        using (Fonts.Push(TextSize.Title, title)) titleH = ImGui.GetTextLineHeight();
+        using (Fonts.PushGame(GameFace.Heading, title)) titleH = ImGui.GetTextLineHeight();
         float top = (h - titleH - ImGui.GetTextLineHeight() - 2 * s) * 0.5f;
         ImGui.SetCursorPos(new Vector2(textX, top));
-        Widgets.Heading(title);
+        using (Fonts.PushGame(GameFace.Heading, title)) ImGui.TextUnformatted(title);
         ImGui.SetCursorPos(new Vector2(textX, top + titleH + 2 * s));
         DrawStatus(right - 12 * s - actionsWidth - textX - 16 * s);
 
@@ -225,7 +310,10 @@ public abstract class AppWindow : Window
             ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, Theme.Px(8, 3));
             Widgets.Space(6);
             firstNav = true;
+            navEntries.Clear();
+            SelectedNav = null;
             DrawNav();
+            goTo = null; // an entry that's gone can't be opened
             Widgets.Space(6);
             ImGui.PopStyleVar();
         }
@@ -319,13 +407,19 @@ public abstract class AppWindow : Window
     protected bool Nav(string label, FontAwesomeIcon icon, bool selected, int count = -1, Vector4? badge = null)
     {
         ImGui.SetCursorPosX(Theme.Px(10));
-        return Widgets.NavItem(label, count, selected, SidebarWidth - Theme.Px(20), badge, icon, compact);
+        navEntries.Add((label, icon, null));
+        if (selected) SelectedNav = label;
+        bool clicked = Widgets.NavItem(label, count, selected, SidebarWidth - Theme.Px(20), badge, icon, compact);
+        // Picked in the "find anything" box: the same as a click.
+        if (goTo == label) (goTo, clicked) = (null, true);
+        return clicked;
     }
 
     /// <summary>A sidebar entry that opens a web page.</summary>
     protected void NavLink(string label, string url, FontAwesomeIcon icon)
     {
         ImGui.SetCursorPosX(Theme.Px(10));
+        navEntries.Add((label, icon, url));
         Widgets.NavLink(label, url, SidebarWidth - Theme.Px(20), icon, compact);
     }
 }

@@ -35,6 +35,15 @@ public static class Paint
                  Theme.Alpha(Theme.Mix(Theme.GradientA, Theme.White, lift * 0.14f), alpha),
                  Theme.Alpha(Theme.Mix(Theme.GradientB, Theme.White, lift * 0.14f), alpha), rounding);
 
+    /// <summary>A soft round light that fades to nothing at its edge. Strength is how see-through its middle is (0 to 1).</summary>
+    public static void Glow(ImDrawListPtr dl, Vector2 center, float radius, Vector4 color, float strength)
+    {
+        // Rings laid over each other: many and faint enough that no edge shows.
+        const int Layers = 44;
+        for (int i = 0; i < Layers; i++)
+            dl.AddCircleFilled(center, radius * (1f - i / (float)Layers), Theme.U32(color with { W = strength / Layers * (0.5f + i / (float)Layers) }), 64);
+    }
+
     /// <summary>A "v" that turns into a "›" as open goes from 1 to 0.</summary>
     public static void Chevron(ImDrawListPtr dl, Vector2 c, float r, float open, Vector4 color)
     {
