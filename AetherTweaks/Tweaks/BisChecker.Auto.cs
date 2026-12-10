@@ -161,8 +161,8 @@ public sealed partial class BisChecker
         bool Away() => home >= 0 && !homeTried && (CurrentGearset() != home || PlayerJob() != homeJob);
         static void Say(string text) => Services.Chat.PrintError($"[AetherTweaks] {text}.");
 
-        // Every finished venture first: what they bring back may be an upgrade too, for a job or a retainer.
-        var finished = RetainersWithFinishedVentures();
+        // Every finished venture first (only if asked to): what they bring back may be an upgrade too.
+        var finished = S.CollectVenturesFirst ? RetainersWithFinishedVentures() : new List<(ulong Id, string Name)>();
         if (finished.Count > 0)
         {
             if (!quietedAutoRetainer && !AutoRetainerSuppressed()) quietedAutoRetainer = SetAutoRetainerSuppressed(true);
@@ -446,9 +446,12 @@ public sealed partial class BisChecker
             var busy = c[ConditionFlag.InCombat] ? "You're in combat."
                 : c[ConditionFlag.BoundByDuty] || c[ConditionFlag.BoundByDuty56] || c[ConditionFlag.BoundByDuty95] ? "You're in a duty." : null;
             start = Widgets.Button($"Equip {plan.Ready.Count} upgrade{(plan.Ready.Count == 1 ? "" : "s")}##equipall", ButtonKind.Primary, enabled: busy == null);
-            Widgets.Tip(busy ?? "If any retainer has a finished venture, it goes to a summoning bell (teleporting to Limsa Lominsa if there's none nearby) and collects them all first, "
-                + "so what they bring back is counted too.\n"
-                + "Then your jobs: switches to each one, equips its items and saves its gearset. Then your retainers.\n\n"
+            Widgets.Tip(busy ?? (S.CollectVenturesFirst
+                    ? "If any retainer has a finished venture, it goes to a summoning bell (teleporting to Limsa Lominsa if there's none nearby) and collects them all first, "
+                      + "so what they bring back is counted too.\nThen your jobs:"
+                    : "Your jobs first:")
+                + " switches to each one, equips its items and saves its gearset. Then your retainers: goes to a summoning bell "
+                + "(teleporting to Limsa Lominsa if there's none nearby).\n\n"
                 + "Gear that has been worn may no longer be sellable, so leave out anything you mean to sell.");
         }
         panelSize = ImGui.GetWindowSize();

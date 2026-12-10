@@ -62,6 +62,8 @@ public sealed unsafe partial class BisChecker : Tweak
         public bool ShowUpgradePanel { get; set; } = true;
         /// <summary>The panel also looks in the armoury chest, where gear often ends up without being put on anyone.</summary>
         public bool UpgradeArmoury { get; set; } = true;
+        /// <summary>Before equipping, go to a summoning bell and collect every finished venture (what they bring back may be an upgrade).</summary>
+        public bool CollectVenturesFirst { get; set; }
         /// <summary>Items the panel leaves alone (HQ ids are +1,000,000).</summary>
         public HashSet<uint> LeftOut { get; set; } = new();
 
@@ -660,6 +662,9 @@ public sealed unsafe partial class BisChecker : Tweak
         if (S.ShowUpgradePanel)
             f.Toggle("Include the armoury chest", S.UpgradeArmoury, v => { S.UpgradeArmoury = v; nextPanelScan = DateTime.MinValue; },
                      "Off only looks in your inventory.", sub: true);
+        if (S.ShowUpgradePanel)
+            f.Toggle("Collect finished ventures first", S.CollectVenturesFirst, v => S.CollectVenturesFirst = v,
+                     "If any retainer has a finished venture, \"Equip upgrades\" first goes to a summoning bell (teleporting to Limsa Lominsa if there's none nearby) and collects them all, so what they bring back counts too. It never reassigns ventures. Off skips this; a retainer that gets gear still has its own finished venture collected, since that blocks gear changes.", sub: true);
         if (S.ShowUpgradePanel && S.LeftOut.Count > 0)
             f.Button($"{S.LeftOut.Count} item{(S.LeftOut.Count == 1 ? "" : "s")} left out of the panel", "Stop leaving out", () => { S.LeftOut.Clear(); f.MarkChanged(); }, sub: true);
 
