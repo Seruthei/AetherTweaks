@@ -77,6 +77,9 @@ public sealed class SettingsForm
         return anyMatch;
     }
 
+    /// <summary>Empties the search box: for a form shared by several pages, when another page opens.</summary>
+    public void ClearSearch() => (search, split, words) = ("", "", []);
+
     /// <summary>Says a setting changed, for a Button whose click changes one.</summary>
     public void MarkChanged() => changed = true;
 
