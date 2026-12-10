@@ -10,12 +10,13 @@ plus a checklist planner and a duty / quest completion tracker.
 1. In game, type `/xlsettings` and open the **Experimental** tab.
 2. Under **Custom Plugin Repositories**, paste this link into the empty box:
    ```
-   https://raw.githubusercontent.com/Seruthei/AetherTweaks/main/repo.json
+   https://raw.githubusercontent.com/Seruthei/AetherPlugins/main/repo.json
    ```
 3. Click **+**, then **Save and Close**.
 4. Type `/xlplugins`, search for **AetherTweaks** and click **Install**.
 
-Updates then show up in `/xlplugins` like any other plugin's.
+Updates then show up in `/xlplugins` like any other plugin's. That one link also lists AetherDuty and AetherMarket, so
+you only need it once. If you added AetherTweaks' own link before, you can remove it so nothing shows up twice.
 
 Open it in game with `/aethertweaks` or `/atweaks` (or the cog next to it in `/xlplugins`). Every tweak starts
 switched off; turn on the ones you want.
