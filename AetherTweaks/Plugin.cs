@@ -39,10 +39,14 @@ public sealed class Plugin : IDalamudPlugin
                 HelpMessage = "Open AetherTweaks.",
             });
         }
+
+        Updates.Start(pluginInterface, "https://raw.githubusercontent.com/Seruthei/AetherTweaks/main/repo.json", Services.Chat,
+                      Services.Notifications, Services.Framework, Services.Log);
     }
 
     public void Dispose()
     {
+        Updates.Stop();
         foreach (var command in Commands)
             Services.CommandManager.RemoveHandler(command);
 

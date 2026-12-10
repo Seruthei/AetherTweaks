@@ -265,7 +265,11 @@ public abstract class AppWindow : Window
                                         $"{error.GetType().Name}: {error.Message}\nThe details are in the Dalamud log (/xllog).", "Try again"))
                         failed = null;
                 }
-                else DrawPage(width);
+                else
+                {
+                    Updates.DrawBanner(width);
+                    DrawPage(width);
+                }
             }
             catch (Exception e)
             {

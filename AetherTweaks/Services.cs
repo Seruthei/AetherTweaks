@@ -29,4 +29,5 @@ internal class Services
     [PluginService] public static IPlayerState PlayerState { get; private set; } = null!;
     [PluginService] public static IKeyState KeyState { get; private set; } = null!;
     [PluginService] public static ITargetManager Targets { get; private set; } = null!;
+    [PluginService] public static INotificationManager Notifications { get; private set; } = null!;
 }
