@@ -32,3 +32,15 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "AetherTweaks $version" \
             --notes "Install through Dalamud with the repo link in the README: this zip is what Dalamud downloads."
+
+      # Starts the shared AetherPlugins list's update now instead of waiting for its timer.
+      # Needs the PLUGIN_LIST_TOKEN secret: a token allowed to run Actions in Seruthei/AetherPlugins.
+      - name: Update the shared plugin list
+        env:
+          GH_TOKEN: ${{ secrets.PLUGIN_LIST_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::No PLUGIN_LIST_TOKEN secret, so the shared list updates on its own timer"
+            exit 0
+          fi
+          gh workflow run update.yml --repo Seruthei/AetherPlugins --ref main
