@@ -5,6 +5,8 @@ plus a checklist planner and a duty / quest completion tracker.
 
 **[Join the Discord](https://discord.gg/UsTnrZvrsK)** for help, update news, bug reports and ideas for new tweaks.
 
+![AetherTweaks: every tweak with its own switch, sorted into categories](images/tweaks.png)
+
 ## Install
 
 1. In game, type `/xlsettings` and open the **Experimental** tab.
@@ -75,6 +77,8 @@ English and haven't been tested there:
 ## Make it yours
 
 Open **Appearance** in the sidebar.
+
+![The Appearance page in the Abyss look: six looks, three kinds of glass and the living header switch](images/appearance.png)
 
 - **Looks**: Aether, Abyss, Ember, Grove, Sakura or Graphite. One click changes every color in the window.
 - **Glass**: a solid window, glass the game shows through, or blurred glass that softens the game behind it so text stays easy to read.
