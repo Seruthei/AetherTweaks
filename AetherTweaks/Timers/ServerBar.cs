@@ -58,7 +58,9 @@ public sealed class ServerBar : IDisposable
     public void Update()
     {
         var s = settings();
-        if (!s.ServerBar || !HasAnything(s) || Tracker.Player() == null) { Hide(); return; }
+        if (!s.ServerBar || !HasAnything(s) || !Services.ClientState.IsLoggedIn) { Hide(); return; }
+        // On a loading screen (teleporting, changing zone) there's no player for a moment: leave the entry as it was.
+        if (Tracker.Player() == null) return;
         var now = DateTime.UtcNow;
         if (now < nextUpdate && entry != null) return;
         nextUpdate = now.AddSeconds(1);
