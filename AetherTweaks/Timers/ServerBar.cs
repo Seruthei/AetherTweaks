@@ -4,6 +4,9 @@ using System.Linq;
 using Dalamud.Game.Gui.Dtr;
 using Dalamud.Game.Text;
 using Dalamud.Game.Text.SeStringHandling;
+using Dalamud.Bindings.ImGui;
+using Dalamud.Memory;
+using FFXIVClientStructs.FFXIV.Component.GUI;
 
 namespace AetherTweaks.Timers;
 
@@ -120,7 +123,39 @@ public sealed class ServerBar : IDisposable
         if (flat == lastText) return;
         lastText = flat;
         entry.Text = built;
-        entry.Tooltip = string.Join("\n", tip) + "\n\nClick to open the timers.";
+        var tooltip = string.Join("\n", tip) + "\n\nClick to open the timers.";
+        entry.Tooltip = tooltip;
+        Reshow(built.TextValue, tooltip);
+    }
+
+    /// <summary>
+    /// The game takes a tooltip's words when the mouse arrives and never looks again, so a countdown in it would
+    /// stand still. While the mouse is on our entry, this shows the tooltip again with the new words.
+    /// </summary>
+    private static unsafe void Reshow(string shown, string tooltip)
+    {
+        try
+        {
+            if (ImGui.GetIO().WantCaptureMouse) return; // a plugin window is over the bar
+            var ptr = Services.GameGui.GetAddonByName("_DTR");
+            if (ptr.IsNull) return;
+            var bar = (AtkUnitBase*)ptr.Address;
+            if (!bar->IsVisible) return;
+            var mouse = ImGui.GetMousePos();
+            for (var i = 0; i < bar->UldManager.NodeListCount; i++)
+            {
+                var node = bar->UldManager.NodeList[i];
+                // Entries plugins add are text nodes numbered from 1000.
+                if (node == null || node->Type != NodeType.Text || node->NodeId < 1000 || !node->IsVisible()) continue;
+                float w = node->Width * bar->Scale, h = node->Height * bar->Scale;
+                if (mouse.X < node->ScreenX || mouse.X > node->ScreenX + w || mouse.Y < node->ScreenY || mouse.Y > node->ScreenY + h) continue;
+                var text = ((AtkTextNode*)node)->NodeText.StringPtr.Value;
+                if (text == null || MemoryHelper.ReadSeStringNullTerminated((nint)text).TextValue != shown) return; // another plugin's entry
+                AtkStage.Instance()->TooltipManager.ShowTooltip(bar->Id, node, tooltip);
+                return;
+            }
+        }
+        catch (Exception e) { Services.Log.Debug(e, "Timers: couldn't refresh the bar's tooltip"); }
     }
 
     /// <summary>Redraws on the next frame (after a setting changed).</summary>
