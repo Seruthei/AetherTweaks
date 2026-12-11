@@ -493,7 +493,8 @@ public sealed partial class BisChecker
         {
             var a = NativeInventoryMarks.GetVisible(name);
             if (a == null) continue;
-            return (ImGuiHelpers.MainViewport.Pos + new Vector2(a->X, a->Y), new Vector2(a->GetScaledWidth(true), a->GetScaledHeight(true)));
+            var pos = FollowWindow.Pos("BisInventory", ImGuiHelpers.MainViewport.Pos + new Vector2(a->X, a->Y));
+            return (pos, new Vector2(a->GetScaledWidth(true), a->GetScaledHeight(true)));
         }
         return null;
     }

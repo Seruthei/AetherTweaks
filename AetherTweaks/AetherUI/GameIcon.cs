@@ -27,6 +27,15 @@ public static class GameIcon
     /// <summary>Switch every icon off, for players who'd sooner have plain lists.</summary>
     public static bool Enabled { get; set; } = true;
 
+    /// <summary>Where the gallery, which runs without the game, gets icons from. Never set in a plugin.</summary>
+    internal interface IStandIn
+    {
+        uint IconOf(uint itemId);
+        ImTextureID? Picture(uint icon);
+    }
+
+    internal static IStandIn? StandIn { get; set; }
+
     internal static void Init(IDalamudPluginInterface pi)
     {
         var needs = new Needs();
@@ -45,7 +54,8 @@ public static class GameIcon
     /// <summary>The icon number of an item, or 0 if there's no such item.</summary>
     public static uint OfItem(uint itemId)
     {
-        if (itemId == 0 || game == null) return 0;
+        if (itemId == 0) return 0;
+        if (game == null) return StandIn?.IconOf(itemId) ?? 0;
         if (ItemIcons.TryGetValue(itemId, out var icon)) return icon;
         return ItemIcons[itemId] = Lookup(game.Data, itemId);
     }
@@ -92,7 +102,8 @@ public static class GameIcon
         var dl = ImGui.GetWindowDrawList();
         float round = size * 0.18f, alpha = ImGui.GetStyle().Alpha; // so an icon fades with a faded row
         var wrap = icon == 0 ? null : game?.Textures.GetFromGameIcon(new GameIconLookup(icon, hq)).GetWrapOrDefault();
-        if (wrap != null) dl.AddImageRounded(wrap.Handle, pos, pos + new Vector2(size), Vector2.Zero, Vector2.One, Theme.U32(Theme.Alpha(Theme.White, alpha)), round);
+        var picture = wrap?.Handle ?? (icon != 0 && game == null ? StandIn?.Picture(icon) : null);
+        if (picture is { } shown) dl.AddImageRounded(shown, pos, pos + new Vector2(size), Vector2.Zero, Vector2.One, Theme.U32(Theme.Alpha(Theme.White, alpha)), round);
         // Still loading, or no game to ask (the gallery): a quiet tile the same size, so nothing jumps when it arrives.
         else dl.AddRectFilled(pos, pos + new Vector2(size), Theme.U32(Theme.Alpha(Theme.Frame, alpha)), round);
     }

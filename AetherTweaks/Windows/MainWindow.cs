@@ -16,10 +16,13 @@ public sealed class MainWindow : AppWindow
     private const string ChecklistsCategory = "Checklists";
     private const string CompletionCategory = "Completion";
     private const string AppearanceCategory = "Appearance";
+    private const string TimersPage = "Overview";
+    private const string TimersSettingsPage = "Timer settings";
 
     private readonly TweakManager manager;
     private readonly ChecklistView checklists;
     private readonly CompletionView completion;
+    private readonly Timers.SettingsPage timersSettings = new();
     private readonly SettingsForm tweakForm = new();
     private string selectedCategory = AllCategory;
     private string search = string.Empty;
@@ -29,7 +32,14 @@ public sealed class MainWindow : AppWindow
         this.manager = manager;
         checklists = new ChecklistView(manager.Config);
         completion = new CompletionView(manager.Config);
+        TimersTweak.ShowPage = page =>
+        {
+            selectedCategory = page == "Settings" ? TimersSettingsPage : TimersPage;
+            IsOpen = true;
+        };
     }
+
+    private TimersTweak? TimersSuite => manager.Tweaks.OfType<TimersTweak>().FirstOrDefault();
 
     protected override object PageKey => selectedCategory;
 
@@ -115,8 +125,15 @@ public sealed class MainWindow : AppWindow
         Entry(DisabledCategory, FontAwesomeIcon.ToggleOff, manager.Tweaks.Count(t => !t.Enabled));
 
         NavSection("Categories");
-        foreach (var group in manager.Tweaks.GroupBy(t => t.Category).OrderBy(g => g.Key))
+        foreach (var group in manager.Tweaks.Where(t => t.Category != TimersTweak.CategoryName).GroupBy(t => t.Category).OrderBy(g => g.Key))
             Entry(group.Key, CategoryIcon(group.Key), group.Count());
+
+        if (TimersSuite is { } acct)
+        {
+            NavSection("Timers");
+            Entry(TimersPage, FontAwesomeIcon.Clock, acct.Enabled && acct.View != null ? acct.View.ReadyCount() : -1);
+            if (Nav(TimersSettingsPage, FontAwesomeIcon.Cog, selectedCategory == TimersSettingsPage)) selectedCategory = TimersSettingsPage;
+        }
 
         NavSection("Planner");
         Entry(ChecklistsCategory, FontAwesomeIcon.Tasks, checklists.OpenCount);
@@ -144,6 +161,7 @@ public sealed class MainWindow : AppWindow
         "Market Board" => FontAwesomeIcon.Store,
         "Party List" => FontAwesomeIcon.Users,
         "Weekly" => FontAwesomeIcon.CalendarAlt,
+        TimersTweak.CategoryName => FontAwesomeIcon.Clock,
         _ => FontAwesomeIcon.Cube,
     };
 
@@ -153,6 +171,11 @@ public sealed class MainWindow : AppWindow
     {
         if (selectedCategory == ChecklistsCategory) { checklists.Draw(width, search); return; }
         if (selectedCategory == CompletionCategory) { completion.Draw(width, search); return; }
+        if (selectedCategory is TimersPage or TimersSettingsPage && TimersSuite is { } acct)
+        {
+            DrawTimers(acct, width);
+            return;
+        }
         if (selectedCategory == AppearanceCategory)
         {
             Widgets.PageTitle(AppearanceCategory, "How every AetherTweaks window looks.");
@@ -182,6 +205,40 @@ public sealed class MainWindow : AppWindow
             DrawTweakCard(tweak, width);
             ImGui.PopID();
         }
+    }
+
+    private void DrawTimers(TimersTweak acct, float width)
+    {
+        if (selectedCategory == TimersSettingsPage)
+        {
+            Widgets.PageTitle("Timer settings", "What gets tracked, and where it's shown.");
+            ImGui.PushID(acct.Key);
+            Widgets.BeginCard(width);
+            var rowY = ImGui.GetCursorScreenPos().Y;
+            Widgets.Heading("Timers", TextSize.Section);
+            Widgets.Muted(acct.Enabled ? "On: keeping track of your timers." : "Off: switch it on to start keeping track.");
+            var next = ImGui.GetCursorScreenPos();
+            var enabled = acct.Enabled;
+            ImGui.SetCursorScreenPos(new Vector2(Widgets.CardInnerRight - Widgets.ToggleWidth, rowY - Theme.Px(3)));
+            if (Widgets.Toggle("##enabled", ref enabled) && !manager.SetEnabled(acct, enabled))
+                Toasts.Show("Timers couldn't be switched on. The reason is in /xllog.", Theme.Red);
+            ImGui.SetCursorScreenPos(next);
+            Widgets.EndCard(acct.Enabled);
+            ImGui.PopID();
+            timersSettings.Draw(width, acct, manager.Config.Timers);
+            return;
+        }
+
+        if (!acct.Enabled || acct.View == null)
+        {
+            Widgets.PageTitle("Timers");
+            if (Widgets.Empty(width, FontAwesomeIcon.Clock, "Timers are off",
+                    "Switch it on to keep timers for your retainers, voyages, crops and daily limits across all your characters.", "Switch it on")
+                && !manager.SetEnabled(acct, true))
+                Toasts.Show("Timers couldn't be switched on. The reason is in /xllog.", Theme.Red);
+            return;
+        }
+        acct.View.DrawPage(width, () => acct.SetWindow(!manager.Config.Timers.WindowOpen), () => selectedCategory = TimersSettingsPage);
     }
 
     private bool MatchesFilter(Tweak tweak)

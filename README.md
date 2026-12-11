@@ -51,6 +51,33 @@ switched off; turn on the ones you want.
 | Free Company Buff Timer | General | Shows the time left on FC action buffs (e.g. Jackpot) on hover. Kept per character. |
 | Wondrous Tails Shuffle Advisor | Weekly | A note on the journal with exact Keep vs Shuffle odds and a verdict. |
 
+## Timers
+
+Timers for every character you play, with their own section in the sidebar. Switched off to begin with: turn
+it on under **Timers → Timer settings**.
+
+![The Timers page: retainers, submersibles and each character's daily and weekly limits](images/timers.png)
+
+- **What it tracks**: retainer ventures, submersibles and airships, aetherial wheels, crops, the treasure map
+  allowance, tribal quests, custom deliveries, Mini and Jumbo Cactpot, leve allowances, squadron missions, and
+  how long since each house was visited (with a warning before it can be demolished). Pick the ones you want.
+- **A small window** to leave open over the game: green means there's something to do, yellow part done, red
+  used up. With one character its timers are listed straight away; with more, click a name to open theirs.
+  Click a heading to fold it away. Solid, glass or blurred glass, with vivid or soft colours.
+- **The server info bar** shows retainers back, voyages back, crops and (if you like) today's tasks. Click it
+  to open the timers.
+- **Map allowance shortcut**: if you have [AetherMarket](https://github.com/Seruthei/AetherMarket), click the
+  map allowance to jump straight to its map gathering, where you can pick the best-selling map and have it
+  gathered for you.
+- **Custom deliveries shortcut**: if you have Satisfy, click custom deliveries to go right to them.
+- **Coming from Accountant?** Timer settings has a button that brings its data in.
+
+![The small Timers window: retainers, voyages and today's tasks, colour coded](images/timers-window.png)
+
+Timers does the job of the [Accountant](https://github.com/Ottermandias/Accountant) plugin by Ottermandias,
+rewritten for this window. Its crop growth times and the way it finds Gold Saucer ticket data come from
+Accountant (Apache-2.0).
+
 ## Planner pages
 
 - **Checklists**: your own lists of tasks, notes and nested groups, ticked off in game. Right-click a task
