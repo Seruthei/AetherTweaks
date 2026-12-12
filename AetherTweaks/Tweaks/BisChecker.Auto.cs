@@ -192,6 +192,10 @@ public sealed partial class BisChecker
             problem = null;
         }
 
+        // A retainer still out on a venture can't change gear, so don't go to a bell for them at all.
+        var away = RetainersOnVentures();
+        foreach (var id in away) skip.Who.Add($"R{id}");
+
         // Looked up again after every change: what one takes off may be an upgrade for the next.
         for (var round = 0; round < 400; round++)
         {
@@ -295,6 +299,9 @@ public sealed partial class BisChecker
             if (problem != null) Say($"Finished, but {problem}");
         }
         Services.Chat.Print($"[AetherTweaks] BiS Checker: equipped {done} upgrade{(done == 1 ? "" : "s")}.");
+        var waiting = away.Count == 0 ? 0 : FindUpgrades().Ready.Count(x => away.Contains(x.To.Retainer));
+        if (waiting > 0)
+            Services.Chat.Print($"[AetherTweaks] {waiting} more {(waiting == 1 ? "is" : "are")} for retainers out on ventures, who can't change gear until they're back.");
 
         int Visits(string who) => visits[who] = visits.GetValueOrDefault(who) + 1;
     }
