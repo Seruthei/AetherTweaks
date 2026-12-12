@@ -37,7 +37,14 @@ public sealed class MainWindow : AppWindow
             selectedCategory = page == "Settings" ? TimersSettingsPage : TimersPage;
             IsOpen = true;
         };
+        BisChecker.ShowPage = () =>
+        {
+            selectedCategory = BisChecker.PageName;
+            IsOpen = true;
+        };
     }
+
+    private BisChecker? Bis => manager.Tweaks.OfType<BisChecker>().FirstOrDefault();
 
     private TimersTweak? TimersSuite => manager.Tweaks.OfType<TimersTweak>().FirstOrDefault();
 
@@ -49,6 +56,7 @@ public sealed class MainWindow : AppWindow
     /// <summary>Every tweak is in the "find anything" box: picking one shows it, ready to switch or set up.</summary>
     protected override void Commands(CommandList list)
     {
+        list.Add(BisChecker.PageName, FontAwesomeIcon.Tshirt, () => selectedCategory = BisChecker.PageName, "page", "best in slot set gear rings wishlist");
         foreach (var t in manager.Tweaks)
         {
             var tweak = t;
@@ -59,7 +67,7 @@ public sealed class MainWindow : AppWindow
 
     protected override void DrawActions()
     {
-        if (Minimized) return;
+        if (Minimized || selectedCategory == BisChecker.PageName) return; // its lists have their own search
         Widgets.Search("##search", ref search, selectedCategory switch
         {
             ChecklistsCategory => "Search checklists",
@@ -128,6 +136,9 @@ public sealed class MainWindow : AppWindow
         foreach (var group in manager.Tweaks.Where(t => t.Category != TimersTweak.CategoryName).GroupBy(t => t.Category).OrderBy(g => g.Key))
             Entry(group.Key, CategoryIcon(group.Key), group.Count());
 
+        NavSection("Gear");
+        if (Nav(BisChecker.PageName, FontAwesomeIcon.Tshirt, selectedCategory == BisChecker.PageName)) selectedCategory = BisChecker.PageName;
+
         if (TimersSuite is { } acct)
         {
             NavSection("Timers");
@@ -171,6 +182,11 @@ public sealed class MainWindow : AppWindow
     {
         if (selectedCategory == ChecklistsCategory) { checklists.Draw(width, search); return; }
         if (selectedCategory == CompletionCategory) { completion.Draw(width, search); return; }
+        if (selectedCategory == BisChecker.PageName && Bis is { } bis)
+        {
+            DrawBis(bis, width);
+            return;
+        }
         if (selectedCategory is TimersPage or TimersSettingsPage && TimersSuite is { } acct)
         {
             DrawTimers(acct, width);
@@ -205,6 +221,16 @@ public sealed class MainWindow : AppWindow
             DrawTweakCard(tweak, width);
             ImGui.PopID();
         }
+    }
+
+    private void DrawBis(BisChecker bis, float width)
+    {
+        if (bis.Enabled) { bis.DrawPage(width); return; }
+        Widgets.PageTitle(BisChecker.PageName);
+        if (Widgets.Empty(width, FontAwesomeIcon.Tshirt, "BiS Checker is off",
+                "Switch it on to choose the gear you want for each job, and see what's an upgrade.", "Switch it on")
+            && !manager.SetEnabled(bis, true))
+            Toasts.Show("BiS Checker couldn't be switched on. The reason is in /xllog.", Theme.Red);
     }
 
     private void DrawTimers(TimersTweak acct, float width)

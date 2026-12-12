@@ -26,8 +26,8 @@ public sealed partial class BisChecker
     /// <summary>One line of the list. Blocked = why it can't be clicked, or null.</summary>
     private sealed record PickRow(bool IsRetainer, int Gearset, ulong RetainerId, uint Job, string Label, int Colour, string? Blocked);
 
-    /// <summary>Title is the line above the list, Start what clicking a line does.</summary>
-    private sealed record Picker(string Title, List<PickRow> Rows, Action<PickRow> Start, bool Gear);
+    /// <summary>Title is the line above the list, Start what clicking a line does, Gear the item (null for materia).</summary>
+    private sealed record Picker(string Title, List<PickRow> Rows, Action<PickRow> Start, ItemInfo? Gear);
 
     private Picker? picker;
     private bool pickerShown;
@@ -54,12 +54,12 @@ public sealed partial class BisChecker
             {
                 var name = Services.Data.GetExcelSheet<Item>().GetRow(info.Id).Name.ExtractText();
                 var picked = new PickedItem(raw, info, spot, Fingerprint(spot));
-                built = new Picker($"Equip {name} on", BuildRows(info, spot.Type), row => StartEquip(row, picked, name), true);
+                built = new Picker($"Equip {name} on", BuildRows(info, spot.Type), row => StartEquip(row, picked, name), info);
             }
             else if (MateriaOf(raw) is { } gem)
             {
                 var name = NameOf(gem.Item);
-                built = new Picker($"Meld {name} for", BuildMateriaRows(gem, spot.Type), row => StartMeld(row, gem, name), false);
+                built = new Picker($"Meld {name} for", BuildMateriaRows(gem, spot.Type), row => StartMeld(row, gem, name), null);
             }
             else return;
             if (built.Rows.Count == 0) return;
@@ -105,7 +105,7 @@ public sealed partial class BisChecker
                 if (entry == null) continue;
                 uint job = entry->ClassJob;
                 if (!Wanted(item, job) || (S.HideLimitedJobs && IsLimited(job))) continue;
-                sets.Add((i, job, entry->NameString, BeatsSlot(item, slot => entry->Items[slot].ItemId, Abbr(job), PietyWanted)));
+                sets.Add((i, job, entry->NameString, BeatsSlot(item, slot => entry->Items[slot].ItemId, Abbr(job), PietyWanted, BisFor(job))));
             }
 
             foreach (var g in sets.GroupBy(s => s.Job).OrderBy(g => JobSortKey(g.Key)))
@@ -201,13 +201,15 @@ public sealed partial class BisChecker
                     if (i > 0) ImGui.Separator();
                     ImGui.TextColored(Theme.TextMuted, "Retainers");
                 }
-                if (DrawPickRow(i, row)) clicked = row;
+                var gear = row.IsRetainer ? null : p.Gear;
+                if (DrawPickRow(i, row, gear is { } g ? StarWidth(g.Slot) : 0)) clicked = row;
+                if (gear is { } own) DrawStars(i, row.Job, own);
             }
 
             // Only the switches that matter for the rows above.
-            if (p.Gear) ImGui.Separator();
+            if (p.Gear != null) ImGui.Separator();
             var toBags = S.ReplacedToBags;
-            if (p.Gear && p.Rows.Any(x => !x.IsRetainer) && Widgets.ToggleRow($"Job's old item: {(toBags ? "inventory" : "armoury chest")}", ref toBags))
+            if (p.Gear != null && p.Rows.Any(x => !x.IsRetainer) && Widgets.ToggleRow($"Job's old item: {(toBags ? "inventory" : "armoury chest")}", ref toBags))
             {
                 S.ReplacedToBags = toBags;
                 Config.Save();
@@ -237,11 +239,12 @@ public sealed partial class BisChecker
         }
     }
 
-    private static bool DrawPickRow(int index, PickRow row)
+    /// <param name="keep">Room to leave at the end of the line.</param>
+    private static bool DrawPickRow(int index, PickRow row, float keep)
     {
         var line = ImGui.GetTextLineHeight();
         var pos = ImGui.GetCursorScreenPos();
-        var width = Math.Max(ImGui.GetContentRegionAvail().X, line + 8 + ImGui.CalcTextSize(row.Label).X + 8);
+        var width = Math.Max(ImGui.GetContentRegionAvail().X - keep, line + 8 + ImGui.CalcTextSize(row.Label).X + 8);
         var size = new Vector2(width, line + 6);
         var pressed = ImGui.InvisibleButton($"##bisrow{index}", size);
         var hovered = ImGui.IsItemHovered();

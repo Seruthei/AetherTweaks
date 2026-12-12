@@ -177,8 +177,14 @@ public sealed partial class BisChecker
             if (right is { } r && (left == null || Beats(r, left, abbr))) slot = 12;
             // With a Piety amount set, the weaker ring isn't always the one this improves on.
             var piety = worn == InventoryType.EquippedItems ? PietyWanted : -1;
-            bool Improves(int finger) => BeatsIn(finger, item.Info, i => RawAt(new Spot(worn, i)), abbr, piety);
-            if (!Improves(slot) && Improves(23 - slot)) slot = 23 - slot;
+            var bis = worn == InventoryType.EquippedItems ? BisFor(PlayerJob()) : null;
+            uint Wears(int i) => RawAt(new Spot(worn, i));
+            bool Improves(int finger) => BeatsIn(finger, item.Info, Wears, abbr, piety, bis);
+            bool Done(int finger) => BisDone(bis, finger, Wears);
+            bool Chosen(int finger) => BisTarget(bis, finger, Wears) == item.Info.Id && !Done(finger);
+            // The finger you chose it for; otherwise the one it improves; never a finished one if there's another.
+            var other = 23 - slot;
+            if (!Chosen(slot) && (Chosen(other) || (!Improves(slot) && (Improves(other) || (Done(slot) && !Done(other)))))) slot = other;
         }
         var to = new Spot(worn, slot);
         var old = RawAt(to);

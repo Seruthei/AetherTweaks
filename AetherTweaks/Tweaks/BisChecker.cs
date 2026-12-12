@@ -76,6 +76,11 @@ public sealed unsafe partial class BisChecker : Tweak
         /// <summary>The same for retainers, by retainer id.</summary>
         public HashSet<ulong> SkippedRetainers { get; set; } = new();
 
+        /// <summary>Your own BiS pieces: character, then ClassJob, then equipment slot to item id.</summary>
+        public Dictionary<ulong, Dictionary<uint, Dictionary<int, uint>>> BisSets { get; set; } = new();
+        /// <summary>A frame around those pieces in your bags and retainer bags.</summary>
+        public bool HighlightListed { get; set; } = true;
+
         /// <summary>Check materia too: marks, tooltips and the right-click list.</summary>
         public bool CheckMateria { get; set; } = true;
         /// <summary>Also fill overmeld slots, where a meld can fail and lose the materia.</summary>
@@ -140,6 +145,7 @@ public sealed unsafe partial class BisChecker : Tweak
     protected override void OnEnable()
     {
         purple = FindClosestUiColor(0xB070F0);
+        listColor = FindClosestUiColor(0xFFCC33);
         Services.AddonLifecycle.RegisterListener(AddonEvent.PreRequestedUpdate, TooltipAddon, OnTooltipUpdate);
         Services.Framework.Update += OnFrameworkUpdate;
         NativeInventoryMarks.SetProvider(NativeInventoryMarks.Corner.TopLeft, Key, MarkPicture);
@@ -236,7 +242,7 @@ public sealed unsafe partial class BisChecker : Tweak
 
     /// <summary>The piece to beat in the slot: for rings, the weaker of the two.</summary>
     /// <param name="piety">Piety a healer wants from gear, or -1 to leave Piety to the usual comparison.</param>
-    private static bool BeatsSlot(ItemInfo candidate, Func<int, uint> itemInSlot, string abbr, int piety = -1)
+    private static bool BeatsSlot(ItemInfo candidate, Func<int, uint> itemInSlot, string abbr, int piety = -1, Dictionary<int, uint>? bis = null)
     {
         // A slot that another worn piece covers isn't free: a two-handed weapon leaves no room for a shield.
         for (var i = 0; i < SlotCount; i++)
@@ -249,8 +255,8 @@ public sealed unsafe partial class BisChecker : Tweak
         if (candidate.Slot == 11 && candidate.Unique && (itemInSlot(11) % 500_000 == candidate.Id || itemInSlot(12) % 500_000 == candidate.Id))
             return false; // only one can be worn
         if (candidate.Slot == 11)
-            return BeatsIn(11, candidate, itemInSlot, abbr, piety) || BeatsIn(12, candidate, itemInSlot, abbr, piety);
-        return BeatsIn(candidate.Slot, candidate, itemInSlot, abbr, piety);
+            return BeatsIn(11, candidate, itemInSlot, abbr, piety, bis) || BeatsIn(12, candidate, itemInSlot, abbr, piety, bis);
+        return BeatsIn(candidate.Slot, candidate, itemInSlot, abbr, piety, bis);
     }
 
     private static bool IsHealer(string abbr) => abbr is "CNJ" or "WHM" or "SCH" or "AST" or "SGE";
@@ -266,9 +272,15 @@ public sealed unsafe partial class BisChecker : Tweak
     /// Whether the candidate beats what's in one slot. With a Piety amount set, a healer first gets towards that amount,
     /// and past it less Piety is better; this only decides between pieces of close item levels.
     /// </summary>
-    private static bool BeatsIn(int slot, ItemInfo candidate, Func<int, uint> itemInSlot, string abbr, int piety)
+    private static bool BeatsIn(int slot, ItemInfo candidate, Func<int, uint> itemInSlot, string abbr, int piety, Dictionary<int, uint>? bis)
     {
         var current = GetInfo(itemInSlot(slot));
+        // The piece you chose for this slot comes before everything else.
+        if (BisTarget(bis, slot, itemInSlot) is var want and not 0 && current is { } on)
+        {
+            if (on.Id == want) return candidate.Id == want && candidate.Hq && !on.Hq;
+            if (candidate.Id == want) return true;
+        }
         // Not for weapons: the damage lost with a lower item level outweighs any Piety.
         if (piety >= 0 && slot != 0 && IsHealer(abbr) && current is { } cur && Math.Abs(candidate.ItemLevel - cur.ItemLevel) <= PietyReach)
         {
@@ -371,7 +383,7 @@ public sealed unsafe partial class BisChecker : Tweak
             if (!Wanted(item, job) || (S.HideLimitedJobs && IsLimited(job)) || SkippedSets().Contains(i)) continue;
 
             var abbr = Abbr(job);
-            var beats = BeatsSlot(item, slot => entry->Items[slot].ItemId, abbr, PietyWanted);
+            var beats = BeatsSlot(item, slot => entry->Items[slot].ItemId, abbr, PietyWanted, BisFor(job));
             byJob[job] = byJob.TryGetValue(job, out var prev) ? (prev.Bis && beats, prev.Gearset) : (beats, i);
         }
 
@@ -384,6 +396,7 @@ public sealed unsafe partial class BisChecker : Tweak
     private List<(Verdict V, bool Known)> CheckRetainers(ItemInfo item)
     {
         var list = new List<(Verdict, bool)>();
+        if (Listed(item.Id)) return list; // you want to keep it
         foreach (var (id, r) in MyRetainers)
         {
             if (r.ClassJob == 0 || !Wanted(item, r.ClassJob) || S.SkippedRetainers.Contains(id)) continue;
@@ -509,6 +522,13 @@ public sealed unsafe partial class BisChecker : Tweak
             }
         }
 
+        var listed = jobs.Where(j => BisFor(j.Job)?.ContainsValue(item.Id) == true).ToList();
+        if (listed.Count > 0)
+        {
+            sb.Add(new NewLinePayload());
+            sb.AddUiForeground("Your BiS for: " + string.Join("  ", listed.Select(j => j.Label)), listColor);
+        }
+
         if (jobs.Count == 0 && sb.Build().Payloads.Count == 0) return null;
         return sb.Build();
     }
@@ -574,7 +594,8 @@ public sealed unsafe partial class BisChecker : Tweak
     /// <summary>The picture for an item's top-left corner in the inventory (native game UI node), or 0.</summary>
     private nint MarkPicture(uint itemId, bool hq)
     {
-        if (!S.MarkInventory) return 0;
+        var framed = S.HighlightListed && Listed(itemId);
+        if (!S.MarkInventory) return framed ? NativeInventoryMarks.Framed(NativeInventoryMarks.Shape.None, BisBoard.Gold, BisBoard.Gold) : 0;
         if (DateTime.UtcNow - markCacheAt > TimeSpan.FromSeconds(3))
         {
             markCache.Clear(); // gearsets / retainer gear may have changed
@@ -582,7 +603,8 @@ public sealed unsafe partial class BisChecker : Tweak
         }
 
         var (mark, later) = Evaluate(itemId + (hq ? 1_000_000u : 0u));
-        if (mark == Mark.None || (mark == Mark.NotBis && !S.MarkNotBis)) return 0;
+        if (mark == Mark.None || (mark == Mark.NotBis && !S.MarkNotBis))
+            return framed ? NativeInventoryMarks.Framed(NativeInventoryMarks.Shape.None, BisBoard.Gold, BisBoard.Gold) : 0;
         var colourId = mark switch
         {
             Mark.Mine => S.BisColor,
@@ -590,8 +612,9 @@ public sealed unsafe partial class BisChecker : Tweak
             _ => S.NotBisColor,
         };
         var colour = UiColour((uint)Math.Clamp(colourId, 1, 1000));
-        return NativeInventoryMarks.Picture(mark == Mark.NotBis ? NativeInventoryMarks.Shape.Tick
-            : later ? NativeInventoryMarks.Shape.CrossLocked : NativeInventoryMarks.Shape.Cross, colour);
+        var shape = mark == Mark.NotBis ? NativeInventoryMarks.Shape.Tick
+            : later ? NativeInventoryMarks.Shape.CrossLocked : NativeInventoryMarks.Shape.Cross;
+        return framed ? NativeInventoryMarks.Framed(shape, colour, BisBoard.Gold) : NativeInventoryMarks.Picture(shape, colour);
     }
 
     private static readonly Dictionary<uint, Vector4> UiColourCache = new();
@@ -670,8 +693,20 @@ public sealed unsafe partial class BisChecker : Tweak
 
     // ------------------------------------------------------------------ settings
 
+    /// <summary>In the tweak's card: a pointer to the page, where the settings are.</summary>
     public override void DrawSettings(SettingsForm f)
     {
+        f.Button("Your BiS and settings", "Open", () => ShowPage?.Invoke(),
+                 "BiS Checker has its own page in the sidebar: My BiS. The settings are at the bottom of it.");
+        // So the search box still finds this tweak by what its settings are about.
+        f.Custom("retainers limited jobs mage shields highlight piety healers job order gearsets skip exclude materia overmeld grade teamcraft crafter gatherer "
+            + "mark icons inventory upgrade panel armoury chest ventures right-click menu equip replaced item save gearset colour color", () => false);
+    }
+
+    /// <summary>All the settings, for the bottom of the My BiS page.</summary>
+    private void DrawAllSettings(SettingsForm f)
+    {
+        f.Toggle("Highlight your BiS in your bags and retainer bags", S.HighlightListed, v => S.HighlightListed = v, "A gold frame with a star.");
         f.Toggle("Check retainers when no job wants the item", S.CheckRetainers, v => S.CheckRetainers = v);
         f.Toggle("Ignore limited jobs", S.HideLimitedJobs, v => S.HideLimitedJobs = v, "Blue Mage and Beastmaster.");
         f.Toggle("Ignore shields for mages", S.IgnoreMageShields, v => S.IgnoreMageShields = v,

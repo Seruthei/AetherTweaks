@@ -28,8 +28,8 @@ namespace AetherTweaks.UI;
 internal static unsafe class NativeInventoryMarks
 {
     public enum Corner { TopLeft, TopRight }
-    /// <summary>CrossLocked is a cross with a small padlock to its right, so it's wider: only for the top-left corner. Padlock is a padlock on its own.</summary>
-    public enum Shape { Tick, Cross, CrossLocked, Padlock }
+    /// <summary>CrossLocked is a cross with a small padlock to its right, so it's wider: only for the top-left corner. Padlock is a padlock on its own. None is for a frame without a mark.</summary>
+    public enum Shape { Tick, Cross, CrossLocked, Padlock, None }
 
     /// <summary>Returns the mark picture for an item (from <see cref="Picture"/>), or 0 for none.</summary>
     public delegate nint Provider(uint itemId, bool hq);
@@ -53,6 +53,8 @@ internal static unsafe class NativeInventoryMarks
     private const uint NodeIdBase = 0x5E2A_0000;
     private const int TexSize = 64;
     private const int LockedWidth = 112;
+    /// <summary>A picture this big covers the whole square from the top-left mark's place (a mark is 0.36 of the square, with 0.03 around it).</summary>
+    private const int FrameSize = 167;
 
     private static bool listening;
 
@@ -168,6 +170,7 @@ internal static unsafe class NativeInventoryMarks
             else MismatchSince.Remove((nint)square);
 
             Show((AtkImageNode*)tl, itemId == 0 ? 0 : Ask(Corner.TopLeft, itemId, hq), false);
+            Pulse((AtkImageNode*)tl);
             Show((AtkImageNode*)tr, itemId == 0 ? 0 : Ask(Corner.TopRight, itemId, hq), true);
             Show((AtkImageNode*)bl, itemId == 0 ? 0 : AskSquare(retainer, page * 35 + k), false);
         }
@@ -242,6 +245,18 @@ internal static unsafe class NativeInventoryMarks
             node->AtkResNode.SetHeight(height);
         }
         if (!node->AtkResNode.IsVisible()) node->AtkResNode.ToggleVisibility(true);
+    }
+
+    /// <summary>Pictures with a frame, which slowly brighten and dim so they catch the eye.</summary>
+    private static readonly HashSet<nint> FramedPictures = new();
+
+    private static void Pulse(AtkImageNode* node)
+    {
+        var framed = node->AtkResNode.IsVisible() && FramedPictures.Contains((nint)node->PartsList);
+        var add = (short)(framed ? 35 + 35 * Math.Sin(Environment.TickCount64 / 1000.0 * 3.5) : 0);
+        if (node->AtkResNode.AddRed == add) return;
+        node->AtkResNode.AddRed = node->AtkResNode.AddGreen = node->AtkResNode.AddBlue = add;
+        node->AtkResNode.DrawFlags |= 0x1; // changed: draw it again
     }
 
     /// <summary>Display page (35 squares each) a grid window shows, or -1 if its inventory window isn't open.</summary>
@@ -565,6 +580,17 @@ internal static unsafe class NativeInventoryMarks
         return Create((shape, "", Pack(colour)), MarkArt.Render(shape, colour, width, TexSize), width);
     }
 
+    /// <summary>A mark with a glowing frame around the whole square and a star in its bottom-right corner. Only for the top-left corner.</summary>
+    public static nint Framed(Shape shape, Vector4 colour, Vector4 frame)
+    {
+        var key = (shape, $"framed {Pack(frame)}", Pack(colour));
+        if (Pictures.TryGetValue(key, out var existing)) return existing.PartsList;
+        var width = shape == Shape.CrossLocked ? LockedWidth : TexSize;
+        var made = Create(key, MarkArt.RenderFrame(shape == Shape.None ? null : MarkArt.Render(shape, colour, width, TexSize), width, TexSize, frame, FrameSize), FrameSize, FrameSize);
+        FramedPictures.Add(made);
+        return made;
+    }
+
     /// <summary>
     /// The same for a short number ("+54"). Wider than a mark: up to three characters leave room for one in the
     /// other corner. A look with a rim is only for the top-right corner.
@@ -626,6 +652,7 @@ internal static unsafe class NativeInventoryMarks
             IMemorySpace.Free(pl, (ulong)sizeof(AtkUldPartsList));
         }
         Pictures.Clear();
+        FramedPictures.Clear();
         Labels.Clear();
     }
 
@@ -682,6 +709,68 @@ internal static class MarkArt
             px[i + 3] = (byte)(Math.Clamp(a, 0, 1) * 255);
         }
         return px;
+    }
+
+    /// <summary>A thick rounded frame with a dark edge, a tint over the whole square, a star bottom right, and a mark (if any) top left.</summary>
+    public static byte[] RenderFrame(byte[]? mark, int markWidth, int markHeight, Vector4 colour, int size)
+    {
+        const float round = 22f, edge = 3f, solid = 15f, rim = 18f, fade = 34f, star = 31f;
+        var px = new byte[size * size * 4];
+        var half = size / 2f;
+        for (var y = 0; y < size; y++)
+        for (var x = 0; x < size; x++)
+        {
+            // How far inside the rounded outline this pixel is.
+            var q = Vector2.Abs(new Vector2(x + 0.5f - half, y + 0.5f - half)) - new Vector2(half - round);
+            var inside = round - Vector2.Max(q, Vector2.Zero).Length() - Math.Min(Math.Max(q.X, q.Y), 0f);
+            var c = new Vector3(colour.X, colour.Y, colour.Z);
+            var a = Math.Clamp(inside, 0f, 1f);
+            if (inside < edge || (inside >= solid && inside < rim)) { c = Vector3.Zero; a *= 0.75f; } // dark lines either side, so it shows on any icon
+            else if (inside >= rim) a = 0.14f + Math.Max(0f, 0.42f * (1f - (inside - rim) / fade));
+
+            // The star, on its own dark disc.
+            var p = new Vector2(x + 0.5f, y + 0.5f) - new Vector2(size - star - 3f);
+            var away = p.Length();
+            if (away < star)
+            {
+                var inStar = 0;
+                for (var s = 0; s < 16; s++)
+                    if (InStar(p + new Vector2((s % 4 - 1.5f) / 4f, (s / 4 - 1.5f) / 4f), star * 0.80f)) inStar++;
+                var part = inStar / 16f;
+                var disc = Math.Clamp(star - away, 0f, 1f) * 0.92f;
+                c = Vector3.Lerp(Vector3.Lerp(c, new Vector3(0.05f), disc), new Vector3(colour.X, colour.Y, colour.Z), part);
+                a = Math.Max(a * (1f - disc) + disc, part);
+            }
+
+            if (mark != null && x < markWidth && y < markHeight)
+            {
+                var m = (y * markWidth + x) * 4;
+                var top = mark[m + 3] / 255f;
+                var sum = top + a * (1f - top);
+                if (sum > 0) c = (new Vector3(mark[m], mark[m + 1], mark[m + 2]) / 255f * top + c * (a * (1f - top))) / sum;
+                a = sum;
+            }
+
+            var i = (y * size + x) * 4;
+            px[i + 0] = (byte)(Math.Clamp(c.X, 0f, 1f) * 255);
+            px[i + 1] = (byte)(Math.Clamp(c.Y, 0f, 1f) * 255);
+            px[i + 2] = (byte)(Math.Clamp(c.Z, 0f, 1f) * 255);
+            px[i + 3] = (byte)(Math.Clamp(a, 0f, 1f) * 255);
+        }
+        return px;
+    }
+
+    /// <summary>A five-pointed star around 0,0, point up.</summary>
+    private static bool InStar(Vector2 p, float radius)
+    {
+        const float step = MathF.PI / 5;
+        // Fold it onto one half-point, then check which side of that point's edge it's on.
+        var angle = MathF.Atan2(p.X, -p.Y);
+        angle = MathF.Abs(angle - MathF.Round(angle / (2 * step)) * 2 * step);
+        var q = new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * p.Length();
+        Vector2 tip = new(radius, 0), inner = new Vector2(MathF.Cos(step), MathF.Sin(step)) * radius * 0.45f;
+        var e = inner - tip;
+        return e.X * (q.Y - tip.Y) - e.Y * (q.X - tip.X) >= 0;
     }
 
     /// <summary>A dark disc with a coloured tick or cross on it.</summary>

@@ -69,7 +69,7 @@ public sealed partial class BisChecker
             }
 
         // Best first, so a job gets the best piece and the next best goes to someone else.
-        foreach (var (spot, raw, info) in gear.OrderByDescending(g => g.Info.ItemLevel))
+        foreach (var (spot, raw, info) in gear.OrderByDescending(g => Listed(g.Info.Id)).ThenByDescending(g => g.Info.ItemLevel))
         {
             var wants = WhoWants(info);
             if (wants.Count == 0) continue;
@@ -89,6 +89,11 @@ public sealed partial class BisChecker
             var item = new PickedItem(raw, info, spot, Fingerprint(spot));
             (S.LeftOut.Contains(raw) ? leftOut : ready).AddRange(to.Select(w => new Upgrade(item, name, w)));
         }
+        // A listed piece goes first above, so for a job that doesn't list it something better can come after it.
+        var all = ready.ToList();
+        // Between equals the earlier one counts as better, or two equal rings would push each other out.
+        ready = all.Where((x, i) => all.Where((y, j) => j != i && KeyOf(y.To) == KeyOf(x.To) && y.Item.Info.Slot == x.Item.Info.Slot
+            && (Preferred(y.Item.Info, x.Item.Info, x.To) || (j < i && !Preferred(x.Item.Info, y.Item.Info, x.To)))).Count() < RoomFor(x.To, x.Item.Info.Slot)).ToList();
         return new UpgradePlan(InOrder(ready), InOrder(leftOut), later);
     }
 
@@ -109,8 +114,8 @@ public sealed partial class BisChecker
         GearsetItems(who.Gearset).Count(x => x % 1_000_000 == raw % 1_000_000) >= owned.GetValueOrDefault(raw % 1_000_000);
 
     /// <summary>Something at least as good is already on its way to that slot (rings have two).</summary>
-    private static bool Outdone(List<Upgrade> ready, Verdict who, ItemInfo item) =>
-        ready.Count(x => KeyOf(x.To) == KeyOf(who) && x.Item.Info.Slot == item.Slot && !Beats(item, x.Item.Info, Abbr(who.Job))) >= (item.Slot == 11 ? 2 : 1);
+    private bool Outdone(IEnumerable<Upgrade> ready, Verdict who, ItemInfo item) =>
+        ready.Count(x => KeyOf(x.To) == KeyOf(who) && x.Item.Info.Slot == item.Slot && !Preferred(item, x.Item.Info, who)) >= RoomFor(who, item.Slot);
 
     /// <summary>It would cover a slot that's in use, e.g. a two-handed weapon for someone with a shield. Left to you.</summary>
     private bool Clashes(Verdict who, ItemInfo item, uint raw)
