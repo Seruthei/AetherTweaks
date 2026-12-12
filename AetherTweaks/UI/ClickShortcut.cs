@@ -62,8 +62,51 @@ public class ClickShortcut
         (Ctrl, Shift, Alt) = (c.Ctrl, c.Shift, c.Alt);
     }
 
+    // ------------------------------------------------------------------ the click itself
+
+    /// <summary>How long after the right button goes down the menu it opens still counts as that click's.</summary>
+    private static readonly TimeSpan ClickWindow = TimeSpan.FromMilliseconds(800);
+
+    private static bool rightWasDown;
+    private static DateTime rightPressed = DateTime.MinValue;
+
+    /// <summary>
+    /// True when a menu that opens now was opened by you with this shortcut: the keys are held and you just
+    /// right-clicked in the game. The keys alone aren't enough. Other plugins open item menus too (to reprice a
+    /// retainer's listings, for one), and Shift is down whenever you type a capital, in any window.
+    /// </summary>
+    public bool Clicked()
+    {
+        Watch();
+        return Held() && DateTime.UtcNow - rightPressed < ClickWindow;
+    }
+
+    /// <summary>Notes right-clicks in the game window. Call every frame while a tweak with a shortcut is on.</summary>
+    public static void Watch()
+    {
+        // The keyboard state goes by the physical button: with swapped buttons, the right-click is the left one.
+        var down = IsDown(GetSystemMetrics(23 /* SM_SWAPBUTTON */) != 0 ? 0x01 : 0x02);
+        if (down && !rightWasDown && GameFocused()) rightPressed = DateTime.UtcNow;
+        rightWasDown = down;
+    }
+
+    private static bool GameFocused()
+    {
+        GetWindowThreadProcessId(GetForegroundWindow(), out var pid);
+        return pid == (uint)Environment.ProcessId;
+    }
+
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int key);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(nint window, out uint processId);
 
     private static bool IsDown(int key) => GetAsyncKeyState(key) < 0;
 }

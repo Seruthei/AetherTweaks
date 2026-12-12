@@ -79,7 +79,7 @@ public sealed unsafe class QuickSell : Tweak
     {
         if (reopening) return; // our own second menu: pending already knows about it
         pending = null;
-        if (!S.Shortcut.Held()) return;
+        if (!S.Shortcut.Clicked()) return;
         if (args.MenuType != ContextMenuType.Inventory || args.Target is not MenuTargetInventory inv) return;
         if (inv.TargetItem is not { } item || item.IsEmpty) return;
         var bag = (InventoryType)(int)item.ContainerType;
@@ -92,11 +92,13 @@ public sealed unsafe class QuickSell : Tweak
     {
         try
         {
+            ClickShortcut.Watch();
             var menu = GetVisible("ContextMenu");
 
-            // A menu that just opened over the sell list, while Shift is held, not from your bags.
+            // A menu you just opened over the sell list with the shortcut, not from your bags. One opened by a
+            // plugin (repricing a listing) is left alone, whatever keys are down: this takes the listing down.
             var visible = menu != null;
-            if (visible && !menuWasVisible && pending == null && S.MarketTab && S.Shortcut.Held() && SellListOpen())
+            if (visible && !menuWasVisible && pending == null && S.MarketTab && S.Shortcut.Clicked() && SellListOpen())
                 listingPending = DateTime.UtcNow;
             menuWasVisible = visible;
 
@@ -145,7 +147,9 @@ public sealed unsafe class QuickSell : Tweak
         var where = S.ReturnToRetainer ? "Retainer" : "Inventory";
         var index = labels.FindIndex(l => l.Contains("Return", StringComparison.OrdinalIgnoreCase)
                                           && l.Contains(where, StringComparison.OrdinalIgnoreCase));
-        if (index >= 0) FireInts(menu, 0, index, 0, 0, 0);
+        if (index < 0) return;
+        Services.Log.Information($"[QuickSell] Taking a listing down: {labels[index]}");
+        FireInts(menu, 0, index, 0, 0, 0);
     }
 
     private static bool SellListOpen() => GetVisible("RetainerSellList") != null;

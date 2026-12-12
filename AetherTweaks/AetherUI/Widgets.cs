@@ -298,6 +298,31 @@ public static partial class Widgets
         return clicked;
     }
 
+    /// <summary>
+    /// A small, still tag for the header that says something needs a look, as tall as a button and clickable. It has its own
+    /// backing, so it reads over the living header without covering more of it than its text. Without text it's only the icon.
+    /// </summary>
+    public static bool HeaderNotice(string id, FontAwesomeIcon icon, string text, Vector4 color, string tooltip)
+    {
+        var dl = ImGui.GetWindowDrawList();
+        float h = ImGui.GetFrameHeight(), lh = ImGui.GetTextLineHeight();
+        float w = text.Length > 0 ? Theme.Px(10) + lh + Theme.Px(6) + ImGui.CalcTextSize(text).X + Theme.Px(12) : h;
+        var pos = ImGui.GetCursorScreenPos();
+        var size = new Vector2(w, h);
+        bool clicked = ImGui.InvisibleButton(id, size);
+        FocusRing(h * 0.5f);
+        bool hovered = ImGui.IsItemHovered();
+        if (hovered) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
+        float t = Anim.To(ImGuiP.GetItemID(), hovered);
+        dl.AddRectFilled(pos, pos + size, Theme.U32(Theme.Alpha(Theme.Card, 0.85f)), h * 0.5f);
+        dl.AddRectFilled(pos, pos + size, Theme.U32(Theme.Alpha(color, 0.12f + 0.10f * t)), h * 0.5f);
+        dl.AddRect(pos, pos + size, Theme.U32(Theme.Alpha(color, 0.55f + 0.35f * t)), h * 0.5f, ImDrawFlags.None, Theme.Px(1));
+        Fonts.Icon(dl, icon, pos + new Vector2(text.Length > 0 ? Theme.Px(10) + lh * 0.5f : w * 0.5f, h * 0.5f), color, 0.8f);
+        if (text.Length > 0) dl.AddText(pos + new Vector2(Theme.Px(16) + lh, MathF.Round((h - lh) * 0.5f)), Theme.U32(color), text);
+        Tip(tooltip);
+        return clicked;
+    }
+
     /// <summary>Plain text that acts as a link.</summary>
     public static bool Link(string label)
     {

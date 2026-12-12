@@ -114,7 +114,7 @@ public sealed unsafe class SendToSaddlebag : Tweak
         var id = item.ItemId % 1_000_000;
         var name = Services.Data.GetExcelSheet<Item>().TryGetRow(id, out var row) ? row.Name.ExtractText() : "the item";
 
-        if (job == null && S.Shortcut.Held())
+        if (job == null && S.Shortcut.Clicked())
         {
             Start(type, slot, id, name, outOf);
             closeMenuSince = DateTime.UtcNow;
@@ -157,6 +157,7 @@ public sealed unsafe class SendToSaddlebag : Tweak
 
     private void OnUpdate(IFramework framework)
     {
+        ClickShortcut.Watch();
         if (closeMenuSince is { } since)
         {
             var ptr = Services.GameGui.GetAddonByName("ContextMenu");
