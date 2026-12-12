@@ -45,6 +45,7 @@ public sealed unsafe partial class Tracker : IDisposable
         Services.AddonLifecycle.RegisterListener(AddonEvent.PreReceiveEvent, "SelectYesno", OnYesno);
         Services.AddonLifecycle.RegisterListener(AddonEvent.PostSetup, "SelectString", OnSelectStringSetup);
         Services.AddonLifecycle.RegisterListener(AddonEvent.PostSetup, "LotteryWeeklyRewardList", OnJumboRewardList);
+        Services.AddonLifecycle.RegisterListener(AddonEvent.PostSetup, "LotteryDaily", OnMiniCactpotCard);
         HookGoldSaucer();
     }
 
@@ -55,6 +56,7 @@ public sealed unsafe partial class Tracker : IDisposable
         Services.AddonLifecycle.UnregisterListener(AddonEvent.PreReceiveEvent, "SelectYesno", OnYesno);
         Services.AddonLifecycle.UnregisterListener(AddonEvent.PostSetup, "SelectString", OnSelectStringSetup);
         Services.AddonLifecycle.UnregisterListener(AddonEvent.PostSetup, "LotteryWeeklyRewardList", OnJumboRewardList);
+        Services.AddonLifecycle.UnregisterListener(AddonEvent.PostSetup, "LotteryDaily", OnMiniCactpotCard);
         UnwatchTalk();
         goldSaucerHook?.Dispose();
         selectStringHook?.Dispose();

@@ -356,6 +356,19 @@ public sealed unsafe partial class Tracker
         }
     }
 
+    /// <summary>
+    /// The Mini Cactpot card only opens after a ticket is bought, so each one is a ticket used. The Gold Saucer data
+    /// above isn't sent while you play, so without this the count stayed where it was until the next time it was.
+    /// </summary>
+    private void OnMiniCactpotCard(AddonEvent type, AddonArgs args)
+    {
+        if (!S.MiniCactpot || Me() is not { } me) return;
+        var now = DateTime.UtcNow;
+        var today = me.MiniCactpot.Known && now < Resets.Daily(me.MiniCactpot.At) ? me.MiniCactpot.Count : 0;
+        me.MiniCactpot = new Allowance { Count = Math.Min(today + 1, Resets.MiniTickets), At = now };
+        Touch();
+    }
+
     /// <summary>The reward list opens when a ticket is claimed: that ticket is done.</summary>
     private void OnJumboRewardList(AddonEvent type, AddonArgs args)
     {
