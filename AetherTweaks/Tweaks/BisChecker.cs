@@ -269,7 +269,8 @@ public sealed unsafe partial class BisChecker : Tweak
     private static bool BeatsIn(int slot, ItemInfo candidate, Func<int, uint> itemInSlot, string abbr, int piety)
     {
         var current = GetInfo(itemInSlot(slot));
-        if (piety >= 0 && IsHealer(abbr) && current is { } cur && Math.Abs(candidate.ItemLevel - cur.ItemLevel) <= PietyReach)
+        // Not for weapons: the damage lost with a lower item level outweighs any Piety.
+        if (piety >= 0 && slot != 0 && IsHealer(abbr) && current is { } cur && Math.Abs(candidate.ItemLevel - cur.ItemLevel) <= PietyReach)
         {
             var now = PietyOf(itemInSlot);
             var then = now - cur.Stats.GetValueOrDefault(BisStatPriorities.Pie) + candidate.Stats.GetValueOrDefault(BisStatPriorities.Pie);
@@ -677,7 +678,7 @@ public sealed unsafe partial class BisChecker : Tweak
                  "Thaumaturge, Conjurer, Black Mage and White Mage. A shield is never an upgrade for anyone holding a two-handed weapon, whatever this is set to.");
 
         f.Toggle("Aim for an amount of Piety on healers", S.AimForPiety, v => { S.AimForPiety = v; CheckAgain(); },
-                 $"Between pieces within {PietyReach} item levels of each other, healers first get enough Piety, and any more counts as wasted. Off goes by item level first, then The Balance's stat order.");
+                 $"Between pieces within {PietyReach} item levels of each other, healers first get enough Piety, and any more counts as wasted. So a lower item level piece can replace a higher one. Weapons always go by item level first. Off goes by item level first, then The Balance's stat order.");
         if (S.AimForPiety)
         {
             f.Number("Piety wanted from gear", S.PietyTarget, v => { S.PietyTarget = v; CheckAgain(); }, 0, 5000,
