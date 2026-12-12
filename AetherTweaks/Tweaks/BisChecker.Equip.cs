@@ -175,6 +175,10 @@ public sealed partial class BisChecker
             var right = GetInfo(RawAt(new Spot(worn, 11)));
             var left = GetInfo(RawAt(new Spot(worn, 12)));
             if (right is { } r && (left == null || Beats(r, left, abbr))) slot = 12;
+            // With a Piety amount set, the weaker ring isn't always the one this improves on.
+            var piety = worn == InventoryType.EquippedItems ? PietyWanted : -1;
+            bool Improves(int finger) => BeatsIn(finger, item.Info, i => RawAt(new Spot(worn, i)), abbr, piety);
+            if (!Improves(slot) && Improves(23 - slot)) slot = 23 - slot;
         }
         var to = new Spot(worn, slot);
         var old = RawAt(to);

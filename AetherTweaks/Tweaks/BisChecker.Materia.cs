@@ -138,7 +138,7 @@ public sealed unsafe partial class BisChecker
 
     /// <summary>Every gearset whose job uses the materia's stat, in your job order.</summary>
     private List<MeldVerdict> CheckMateria(MeldRules.Gem gem) => MeldSets()
-        .Where(s => MeldRules.Uses(Abbr(s.Job), gem.Stat) && !(S.HideLimitedJobs && IsLimited(s.Job)))
+        .Where(s => MeldRules.Uses(Abbr(s.Job), gem.Stat) && !(S.HideLimitedJobs && IsLimited(s.Job)) && !SkippedSets().Contains(s.Gearset))
         .OrderBy(s => JobSortKey(s.Job)).ThenBy(s => s.Gearset)
         .Select(s => new MeldVerdict(s, s.Pieces.Where(p => Rules.Wants(p, gem, Abbr(s.Job), S.Overmeld, S.BestGradeOnly, S.TeamcraftSet)).ToList()))
         .ToList();

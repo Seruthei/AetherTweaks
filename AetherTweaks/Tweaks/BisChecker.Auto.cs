@@ -135,13 +135,14 @@ public sealed partial class BisChecker
 
     // ------------------------------------------------------------------ the run
 
-    private void StartEquipAll()
+    /// <param name="only">Just these upgrades (a clicked row), or null for everything.</param>
+    private void StartEquipAll(Func<Upgrade, bool>? only = null, int most = int.MaxValue)
     {
         if (Equipping) return;
         ClosePicker();
         step = null;
         equipStatus = "Equipping upgrades";
-        equipRun = EquipAll().GetEnumerator();
+        equipRun = EquipAll(only, most).GetEnumerator();
     }
 
     /// <summary>Runs steps; if they stop with a problem, reports it here instead of ending the whole run.</summary>
@@ -163,7 +164,7 @@ public sealed partial class BisChecker
         }
     }
 
-    private IEnumerable<Step> EquipAll()
+    private IEnumerable<Step> EquipAll(Func<Upgrade, bool>? only, int most)
     {
         var skip = new GivenUp();
         var visits = new Dictionary<string, int>();
@@ -177,7 +178,7 @@ public sealed partial class BisChecker
         static void Say(string text) => Services.Chat.PrintError($"[AetherTweaks] {text}.");
 
         // Every finished venture first (only if asked to): what they bring back may be an upgrade too.
-        var finished = S.CollectVenturesFirst ? RetainersWithFinishedVentures() : new List<(ulong Id, string Name)>();
+        var finished = S.CollectVenturesFirst && only == null ? RetainersWithFinishedVentures() : new List<(ulong Id, string Name)>();
         if (finished.Count > 0)
         {
             if (!quietedAutoRetainer && !AutoRetainerSuppressed()) quietedAutoRetainer = SetAutoRetainerSuppressed(true);
@@ -212,12 +213,12 @@ public sealed partial class BisChecker
         foreach (var id in away) skip.Who.Add($"R{id}");
 
         // Looked up again after every change: what one takes off may be an upgrade for the next.
-        for (var round = 0; round < 400; round++)
+        for (var round = 0; round < 400 && done < most; round++)
         {
             problem = null;
             if (CurrentGearset() != onSet) onSet = -1;
             var open = WhereAtBell() == At.Gear ? ActiveRetainer() : 0;
-            var ready = FindUpgrades(skip).Ready;
+            var ready = FindUpgrades(skip).Ready.Where(x => only?.Invoke(x) ?? true).ToList();
             // Finish whoever is at hand before moving on.
             var next = ready.FirstOrDefault(x => x.To.Retainer != 0 ? x.To.Retainer == open : open == 0 && x.To.Gearset == onSet) ?? ready.FirstOrDefault();
             if (next == null) break;
@@ -249,6 +250,8 @@ public sealed partial class BisChecker
                 if (problem != null) { Say($"Skipped {name}: {problem}"); skip.Items.Add((key, item.Raw)); continue; }
                 done++;
                 skip.Equipped.Add(item.Raw);
+                // Twice at most (two rings): with a Piety amount set, three pieces could otherwise keep replacing each other.
+                if (Visits($"{key}/{item.Raw}") >= 2) skip.Items.Add((key, item.Raw));
 
                 if (CurrentGearset() != to.Gearset || PlayerJob() != to.Job || !SaveGearsetNow(to.Gearset)) problem = "unsaved";
                 else
@@ -315,7 +318,7 @@ public sealed partial class BisChecker
             if (problem != null) Say($"Finished, but {problem}");
         }
         Services.Chat.Print($"[AetherTweaks] BiS Checker: equipped {done} upgrade{(done == 1 ? "" : "s")}.");
-        var waiting = away.Count == 0 ? 0 : FindUpgrades().Ready.Count(x => away.Contains(x.To.Retainer));
+        var waiting = away.Count == 0 ? 0 : FindUpgrades().Ready.Count(x => away.Contains(x.To.Retainer) && (only?.Invoke(x) ?? true));
         if (waiting > 0)
             Services.Chat.Print($"[AetherTweaks] {waiting} more {(waiting == 1 ? "is" : "are")} for retainers out on ventures, who can't change gear until they're back.");
 
@@ -454,23 +457,25 @@ public sealed partial class BisChecker
         const ImGuiWindowFlags flags = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.AlwaysAutoResize
             | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoNav | ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoScrollbar;
         var start = false;
+        Upgrade? clicked = null;
         if (ImGui.Begin("##AetherBisUpgrades", flags))
         {
             Widgets.Heading("BiS Checker", TextSize.Section);
             ImGui.SameLine();
             Widgets.Pill($"{plan.Ready.Count} UPGRADE{(plan.Ready.Count == 1 ? "" : "S")}", Theme.Accent);
 
+            var c = Services.Condition;
+            var busy = c[ConditionFlag.InCombat] ? "You're in combat."
+                : c[ConditionFlag.BoundByDuty] || c[ConditionFlag.BoundByDuty56] || c[ConditionFlag.BoundByDuty95] ? "You're in a duty." : null;
             var shown = 0;
-            foreach (var x in plan.Ready.Take(PanelRows)) DrawUpgradeRow(shown++, x, false);
-            foreach (var x in plan.LeftOut.Take(PanelRows - shown)) DrawUpgradeRow(shown++, x, true);
+            foreach (var x in plan.Ready.Take(PanelRows))
+                if (DrawUpgradeRow(shown++, x, false, busy)) clicked = x;
+            foreach (var x in plan.LeftOut.Take(PanelRows - shown)) DrawUpgradeRow(shown++, x, true, busy);
             var more = plan.Ready.Count + plan.LeftOut.Count - shown;
             if (more > 0) Widgets.Colored($"and {more} more", Theme.TextFaint);
             if (plan.Later > 0) Widgets.Colored($"{plan.Later} more when someone is high enough level", Theme.TextFaint);
 
-            var c = Services.Condition;
-            var busy = c[ConditionFlag.InCombat] ? "You're in combat."
-                : c[ConditionFlag.BoundByDuty] || c[ConditionFlag.BoundByDuty56] || c[ConditionFlag.BoundByDuty95] ? "You're in a duty." : null;
-            start = Widgets.Button($"Equip {plan.Ready.Count} upgrade{(plan.Ready.Count == 1 ? "" : "s")}##equipall", ButtonKind.Primary, enabled: busy == null);
+            start =Widgets.Button($"Equip {plan.Ready.Count} upgrade{(plan.Ready.Count == 1 ? "" : "s")}##equipall", ButtonKind.Primary, enabled: busy == null);
             Widgets.Tip(busy ?? (S.CollectVenturesFirst
                     ? "If any retainer has a finished venture, it goes to a summoning bell (teleporting to Limsa Lominsa if there's none nearby) and collects them all first, "
                       + "so what they bring back is counted too.\nThen your jobs:"
@@ -484,9 +489,16 @@ public sealed partial class BisChecker
         Theme.Pop();
 
         if (start) StartEquipAll();
+        else if (clicked is { } one)
+        {
+            var who = KeyOf(one.To);
+            if (ImGui.GetIO().KeyShift) StartEquipAll(x => KeyOf(x.To) == who);
+            else StartEquipAll(x => KeyOf(x.To) == who && x.Item.Raw == one.Item.Raw, 1);
+        }
     }
 
-    private void DrawUpgradeRow(int index, Upgrade x, bool leftOut)
+    /// <summary>Returns true when the row is clicked to equip it.</summary>
+    private bool DrawUpgradeRow(int index, Upgrade x, bool leftOut, string? busy)
     {
         float icon = Widgets.IconSize, nameW = Theme.Px(200), whoW = Theme.Px(110);
         ImGui.PushID(index);
@@ -494,21 +506,31 @@ public sealed partial class BisChecker
         var toggle = Widgets.IconButton("##leave", leftOut ? FontAwesomeIcon.Undo : FontAwesomeIcon.Times,
             leftOut ? "Include it again" : "Leave this item out, now and in future");
         ImGui.SameLine(0, 0);
-        ImGui.Dummy(new Vector2(nameW + whoW + Theme.Px(14), icon));
-        var tip = x.Name + (x.Item.Info.Hq ? " (HQ)" : "") + $", item level {x.Item.Info.ItemLevel}" + (leftOut ? "\nLeft out" : $"\nGoes to {x.To.Label}");
+        var usable = !leftOut && busy == null;
+        var rowPos = ImGui.GetCursorScreenPos();
+        var rowSize = new Vector2(nameW + whoW + Theme.Px(14), icon);
+        var clicked = ImGui.InvisibleButton("##equip", rowSize) && usable;
+        var dl = ImGui.GetWindowDrawList();
+        if (usable && ImGui.IsItemHovered())
+        {
+            ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
+            dl.AddRectFilled(rowPos, rowPos + rowSize, Theme.U32(Theme.FrameHover), Theme.Px(4));
+        }
+        var tip = x.Name + (x.Item.Info.Hq ? " (HQ)" : "") + $", item level {x.Item.Info.ItemLevel}" + (leftOut ? "\nLeft out" : $"\nGoes to {x.To.Label}")
+            + (leftOut ? "" : busy != null ? $"\n{busy}" : $"\n\nClick to equip just this.\nShift-click to equip everything for {x.To.Label}.");
         Widgets.Tip(tip);
 
-        var dl = ImGui.GetWindowDrawList();
         var y = pos.Y + (icon - ImGui.GetTextLineHeight()) * 0.5f;
         var who = UiColour((uint)Math.Clamp(x.To.Retainer == 0 ? S.BisColor : S.RetainerBisColor > 0 ? S.RetainerBisColor : purple, 1, 1000));
         dl.AddText(new Vector2(pos.X + icon + Theme.Px(6), y), Theme.U32(leftOut ? Theme.TextFaint : Theme.Text), Widgets.Fit(x.Name, nameW - Theme.Px(6)));
         dl.AddText(new Vector2(pos.X + icon + nameW + Theme.Px(12), y), Theme.U32(leftOut ? Theme.TextFaint : who), leftOut ? "left out" : Widgets.Fit(x.To.Label, whoW));
         ImGui.PopID();
 
-        if (!toggle) return;
+        if (!toggle) return clicked;
         if (!S.LeftOut.Remove(x.Item.Raw)) S.LeftOut.Add(x.Item.Raw);
         Config.Save();
         nextPanelScan = DateTime.MinValue;
+        return false;
     }
 
     /// <summary>The game's popups that open beside the inventory and must not be hidden under the panel.</summary>

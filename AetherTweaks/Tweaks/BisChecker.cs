@@ -67,6 +67,15 @@ public sealed unsafe partial class BisChecker : Tweak
         /// <summary>Items the panel leaves alone (HQ ids are +1,000,000).</summary>
         public HashSet<uint> LeftOut { get; set; } = new();
 
+        /// <summary>Healers: go for this much Piety from gear, and count any more as wasted.</summary>
+        public bool AimForPiety { get; set; }
+        public int PietyTarget { get; set; }
+
+        /// <summary>Gearsets nothing is checked against or equipped on (see SetKeys for how they're named).</summary>
+        public HashSet<string> SkippedGearsets { get; set; } = new();
+        /// <summary>The same for retainers, by retainer id.</summary>
+        public HashSet<ulong> SkippedRetainers { get; set; } = new();
+
         /// <summary>Check materia too: marks, tooltips and the right-click list.</summary>
         public bool CheckMateria { get; set; } = true;
         /// <summary>Also fill overmeld slots, where a meld can fail and lose the materia.</summary>
@@ -226,7 +235,8 @@ public sealed unsafe partial class BisChecker : Tweak
     }
 
     /// <summary>The piece to beat in the slot: for rings, the weaker of the two.</summary>
-    private static bool BeatsSlot(ItemInfo candidate, Func<int, uint> itemInSlot, string abbr)
+    /// <param name="piety">Piety a healer wants from gear, or -1 to leave Piety to the usual comparison.</param>
+    private static bool BeatsSlot(ItemInfo candidate, Func<int, uint> itemInSlot, string abbr, int piety = -1)
     {
         // A slot that another worn piece covers isn't free: a two-handed weapon leaves no room for a shield.
         for (var i = 0; i < SlotCount; i++)
@@ -239,9 +249,39 @@ public sealed unsafe partial class BisChecker : Tweak
         if (candidate.Slot == 11 && candidate.Unique && (itemInSlot(11) % 500_000 == candidate.Id || itemInSlot(12) % 500_000 == candidate.Id))
             return false; // only one can be worn
         if (candidate.Slot == 11)
-            return Beats(candidate, GetInfo(itemInSlot(11)), abbr) || Beats(candidate, GetInfo(itemInSlot(12)), abbr);
-        return Beats(candidate, GetInfo(itemInSlot(candidate.Slot)), abbr);
+            return BeatsIn(11, candidate, itemInSlot, abbr, piety) || BeatsIn(12, candidate, itemInSlot, abbr, piety);
+        return BeatsIn(candidate.Slot, candidate, itemInSlot, abbr, piety);
     }
+
+    private static bool IsHealer(string abbr) => abbr is "CNJ" or "WHM" or "SCH" or "AST" or "SGE";
+
+    /// <summary>How far apart in item level two pieces may be for a healer's Piety to decide between them.</summary>
+    private const int PietyReach = 10;
+
+    /// <summary>The Piety on a set's pieces themselves, without melds.</summary>
+    private static int PietyOf(Func<int, uint> itemInSlot) =>
+        Enumerable.Range(0, SlotCount).Sum(i => GetInfo(itemInSlot(i)) is { } x ? x.Stats.GetValueOrDefault(BisStatPriorities.Pie) : 0);
+
+    /// <summary>
+    /// Whether the candidate beats what's in one slot. With a Piety amount set, a healer first gets towards that amount,
+    /// and past it less Piety is better; this only decides between pieces of close item levels.
+    /// </summary>
+    private static bool BeatsIn(int slot, ItemInfo candidate, Func<int, uint> itemInSlot, string abbr, int piety)
+    {
+        var current = GetInfo(itemInSlot(slot));
+        if (piety >= 0 && IsHealer(abbr) && current is { } cur && Math.Abs(candidate.ItemLevel - cur.ItemLevel) <= PietyReach)
+        {
+            var now = PietyOf(itemInSlot);
+            var then = now - cur.Stats.GetValueOrDefault(BisStatPriorities.Pie) + candidate.Stats.GetValueOrDefault(BisStatPriorities.Pie);
+            int usedNow = Math.Min(now, piety), usedThen = Math.Min(then, piety);
+            if (usedThen != usedNow) return usedThen > usedNow;
+            if (then != now) return then < now;
+        }
+        return Beats(candidate, current, abbr);
+    }
+
+    /// <summary>The Piety amount to hand to the comparisons for your jobs. Retainers never need any.</summary>
+    private int PietyWanted => S.AimForPiety ? S.PietyTarget : -1;
 
     /// <summary>Crafters (CRP..CUL = 8-15) and gatherers (MIN, BTN, FSH = 16-18).</summary>
     private static bool IsHandOrLand(uint classJob) => classJob is >= 8 and <= 18;
@@ -327,10 +367,10 @@ public sealed unsafe partial class BisChecker : Tweak
             var entry = module->GetGearset(i);
             if (entry == null) continue;
             uint job = entry->ClassJob;
-            if (!Wanted(item, job) || (S.HideLimitedJobs && IsLimited(job))) continue;
+            if (!Wanted(item, job) || (S.HideLimitedJobs && IsLimited(job)) || SkippedSets().Contains(i)) continue;
 
             var abbr = Abbr(job);
-            var beats = BeatsSlot(item, slot => entry->Items[slot].ItemId, abbr);
+            var beats = BeatsSlot(item, slot => entry->Items[slot].ItemId, abbr, PietyWanted);
             byJob[job] = byJob.TryGetValue(job, out var prev) ? (prev.Bis && beats, prev.Gearset) : (beats, i);
         }
 
@@ -345,7 +385,7 @@ public sealed unsafe partial class BisChecker : Tweak
         var list = new List<(Verdict, bool)>();
         foreach (var (id, r) in MyRetainers)
         {
-            if (r.ClassJob == 0 || !Wanted(item, r.ClassJob)) continue;
+            if (r.ClassJob == 0 || !Wanted(item, r.ClassJob) || S.SkippedRetainers.Contains(id)) continue;
             var canWear = r.Level >= item.EquipLevel;
             if (!r.GearKnown) { list.Add((new Verdict(r.Name, false, canWear, r.ClassJob, -1, id), false)); continue; }
             var items = r.Items;
@@ -636,9 +676,27 @@ public sealed unsafe partial class BisChecker : Tweak
         f.Toggle("Ignore shields for mages", S.IgnoreMageShields, v => S.IgnoreMageShields = v,
                  "Thaumaturge, Conjurer, Black Mage and White Mage. A shield is never an upgrade for anyone holding a two-handed weapon, whatever this is set to.");
 
-        f.Button("Job order", orderingJobs ? "Done" : "Change", () => orderingJobs = !orderingJobs,
+        f.Toggle("Aim for an amount of Piety on healers", S.AimForPiety, v => { S.AimForPiety = v; CheckAgain(); },
+                 $"Between pieces within {PietyReach} item levels of each other, healers first get enough Piety, and any more counts as wasted. Off goes by item level first, then The Balance's stat order.");
+        if (S.AimForPiety)
+        {
+            f.Number("Piety wanted from gear", S.PietyTarget, v => { S.PietyTarget = v; CheckAgain(); }, 0, 5000,
+                     "As little as you can without running out of MP. 0 avoids Piety altogether. Counts what's on the pieces themselves, not melds, food or the Piety your job has without gear.", sub: true);
+            var healers = SetKeys().Where(s => IsHealer(Abbr(s.Job))).Select(s =>
+            {
+                var items = GearsetItems(s.Id);
+                return $"{Abbr(s.Job)} {s.Name} (set {s.Id + 1}): {PietyOf(i => items[i])}";
+            }).ToList();
+            if (healers.Count > 0) f.Note("Piety on your healer gearsets now:  " + string.Join(",  ", healers));
+        }
+
+        f.Button("Job order",orderingJobs ? "Done" : "Change", () => orderingJobs = !orderingJobs,
                  "The order jobs are listed in, for gear and materia. The upgrade panel equips them in this order too.");
         if (orderingJobs) f.Custom("job order priority", DrawJobOrder);
+
+        f.Button("Gearsets and retainers to check", choosingWho ? "Done" : "Choose", () => choosingWho = !choosingWho,
+                 "Untick the ones to leave alone, like a set for Eureka or an ultimate. Nothing is checked against them or equipped on them by the upgrade panel. The right-click menu can still put gear on them.");
+        if (choosingWho) f.Custom("gearsets retainers exclude skip ignore whitelist blacklist", DrawWho);
 
         f.Toggle("Check materia", S.CheckMateria, v => { S.CheckMateria = v; ForgetMelds(); },
                  "Marks materia that belongs in an open slot of one of your gearsets' pieces, if it fits without going over the piece's stat cap. On the job you're playing, the tooltip says which piece. Pieces are filled in this order: head, body, hands, legs, feet, ears, neck, wrists, rings, main hand, off hand.");

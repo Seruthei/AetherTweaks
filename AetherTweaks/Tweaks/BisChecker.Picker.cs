@@ -105,7 +105,7 @@ public sealed partial class BisChecker
                 if (entry == null) continue;
                 uint job = entry->ClassJob;
                 if (!Wanted(item, job) || (S.HideLimitedJobs && IsLimited(job))) continue;
-                sets.Add((i, job, entry->NameString, BeatsSlot(item, slot => entry->Items[slot].ItemId, Abbr(job))));
+                sets.Add((i, job, entry->NameString, BeatsSlot(item, slot => entry->Items[slot].ItemId, Abbr(job), PietyWanted)));
             }
 
             foreach (var g in sets.GroupBy(s => s.Job).OrderBy(g => JobSortKey(g.Key)))
