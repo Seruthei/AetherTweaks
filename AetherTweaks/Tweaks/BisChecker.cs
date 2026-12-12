@@ -637,7 +637,7 @@ public sealed unsafe partial class BisChecker : Tweak
                  "Thaumaturge, Conjurer, Black Mage and White Mage. A shield is never an upgrade for anyone holding a two-handed weapon, whatever this is set to.");
 
         f.Button("Job order", orderingJobs ? "Done" : "Change", () => orderingJobs = !orderingJobs,
-                 "The order jobs are listed in, for gear and materia. The upgrade panel gives each item to the first job on it that wants it.");
+                 "The order jobs are listed in, for gear and materia. The upgrade panel equips them in this order too.");
         if (orderingJobs) f.Custom("job order priority", DrawJobOrder);
 
         f.Toggle("Check materia", S.CheckMateria, v => { S.CheckMateria = v; ForgetMelds(); },
@@ -658,7 +658,7 @@ public sealed unsafe partial class BisChecker : Tweak
                      "Otherwise only upgrades get an X. A small padlock beside the X means nobody who wants the item is high enough level yet.", sub: true);
 
         f.Toggle("Show an upgrade panel beside the inventory", S.ShowUpgradePanel, v => S.ShowUpgradePanel = v,
-                 "It equips every upgrade you're carrying. Each item goes to the first job, then the first retainer, it's an upgrade for and who is high enough level. It always saves the gearsets it changes. Retainers never get an item that's in one of your gearsets.");
+                 "It equips every upgrade you're carrying. Each item goes on every job it's an upgrade for that's high enough level, or if there's none, to the first such retainer. It always saves the gearsets it changes. Retainers never get an item that's in one of your gearsets.");
         if (S.ShowUpgradePanel)
             f.Toggle("Include the armoury chest", S.UpgradeArmoury, v => { S.UpgradeArmoury = v; nextPanelScan = DateTime.MinValue; },
                      "Off only looks in your inventory.", sub: true);

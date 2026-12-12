@@ -32,6 +32,8 @@ public sealed partial class BisChecker
         public readonly HashSet<string> Who = new();
         public readonly HashSet<(string Who, uint Raw)> Items = new();
         public bool AllRetainers;
+        /// <summary>Not given up on: what this run has put on one of your jobs, so the others can have it too.</summary>
+        public readonly HashSet<uint> Equipped = new();
     }
 
     private static string KeyOf(Verdict v) => v.Retainer != 0 ? $"R{v.Retainer}" : $"J{v.Gearset}";
@@ -53,12 +55,17 @@ public sealed partial class BisChecker
         var later = 0;
 
         var gear = new List<(Spot Spot, uint Raw, ItemInfo Info)>();
-        foreach (var bag in S.UpgradeArmoury ? Bags.Concat(Armoury) : Bags)
+        var owned = new Dictionary<uint, int>(); // copies of each item, wherever they are
+        // What you're wearing counts too: your jobs can share a piece. Without the armoury chest, only what this run equipped.
+        foreach (var bag in Bags.Concat(Armoury).Append(InventoryType.EquippedItems))
             for (var i = 0; i < SizeOf(bag); i++)
             {
                 var spot = new Spot(bag, i);
                 var raw = RawAt(spot);
-                if (raw != 0 && GetInfo(raw) is { } info) gear.Add((spot, raw, info));
+                if (raw == 0) continue;
+                owned[raw % 1_000_000] = owned.GetValueOrDefault(raw % 1_000_000) + 1;
+                if (!IsBag(bag) && !S.UpgradeArmoury && skip?.Equipped.Contains(raw) != true) continue;
+                if (GetInfo(raw) is { } info) gear.Add((spot, raw, info));
             }
 
         // Best first, so a job gets the best piece and the next best goes to someone else.
@@ -70,13 +77,17 @@ public sealed partial class BisChecker
             if (able.Count == 0) { later++; continue; }
 
             // While one of your jobs can use it, it's never handed to a retainer.
-            if (able.Any(w => w.Retainer == 0)) able.RemoveAll(w => w.Retainer != 0);
-            else if (InAnyGearset(raw)) continue;
+            var forJobs = able.Any(w => w.Retainer == 0);
+            if (forJobs) able.RemoveAll(w => w.Retainer != 0);
+            else if (spot.Type == InventoryType.EquippedItems || InAnyGearset(raw)) continue;
 
-            var to = able.FirstOrDefault(w => !GaveUp(skip, w, raw) && !Clashes(w, info, raw) && !Outdone(ready, w, info));
-            if (to == null) continue;
+            // Jobs share a piece through their gearsets, so it goes to every job it's an upgrade for. A retainer keeps it, so only one gets it.
+            var to = able.Where(w => !GaveUp(skip, w, raw) && !Clashes(w, info, raw) && !Outdone(ready, w, info)
+                && !(forJobs && HasEveryCopy(w, raw, owned))).Take(forJobs ? int.MaxValue : 1).ToList();
+            if (to.Count == 0) continue;
             var name = Services.Data.GetExcelSheet<Item>().TryGetRow(info.Id, out var row) ? row.Name.ExtractText() : $"Item {info.Id}";
-            (S.LeftOut.Contains(raw) ? leftOut : ready).Add(new Upgrade(new PickedItem(raw, info, spot, Fingerprint(spot)), name, to));
+            var item = new PickedItem(raw, info, spot, Fingerprint(spot));
+            (S.LeftOut.Contains(raw) ? leftOut : ready).AddRange(to.Select(w => new Upgrade(item, name, w)));
         }
         return new UpgradePlan(InOrder(ready), InOrder(leftOut), later);
     }
@@ -92,6 +103,10 @@ public sealed partial class BisChecker
 
     private static bool GaveUp(GivenUp? skip, Verdict who, uint raw) => skip != null
         && ((skip.AllRetainers && who.Retainer != 0) || skip.Who.Contains(KeyOf(who)) || skip.Items.Contains((KeyOf(who), raw)));
+
+    /// <summary>The job's gearset already uses every copy you have, e.g. your only copy of a ring on one finger can't go on the other.</summary>
+    private static bool HasEveryCopy(Verdict who, uint raw, Dictionary<uint, int> owned) =>
+        GearsetItems(who.Gearset).Count(x => x % 1_000_000 == raw % 1_000_000) >= owned.GetValueOrDefault(raw % 1_000_000);
 
     /// <summary>Something at least as good is already on its way to that slot (rings have two).</summary>
     private static bool Outdone(List<Upgrade> ready, Verdict who, ItemInfo item) =>
@@ -233,6 +248,7 @@ public sealed partial class BisChecker
                 foreach (var s in Try(PutOn(InventoryType.EquippedItems, item, name, to.Label, to.Label), Failed)) yield return s;
                 if (problem != null) { Say($"Skipped {name}: {problem}"); skip.Items.Add((key, item.Raw)); continue; }
                 done++;
+                skip.Equipped.Add(item.Raw);
 
                 if (CurrentGearset() != to.Gearset || PlayerJob() != to.Job || !SaveGearsetNow(to.Gearset)) problem = "unsaved";
                 else
