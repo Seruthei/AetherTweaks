@@ -1,9 +1,11 @@
-# AetherTweaks
+# AetherTweaks: quality-of-life tweaks for FFXIV
 
-A Dalamud plugin for Final Fantasy XIV: one plugin holding many small, individually toggleable tweaks,
-plus a checklist planner and a duty / quest completion tracker.
+A Dalamud plugin for Final Fantasy XIV (FFXIV) with small inventory, market board, gear and materia tweaks, each with its
+own switch. It also has retainer and submersible timers for all your characters, daily and weekly checklists, and a duty and
+quest completion tracker.
 
-**[Join the Discord](https://discord.gg/UsTnrZvrsK)** for help, update news, bug reports and ideas for new tweaks.
+**[Install it](#install)** with one link, or **[join the Discord](https://discord.gg/UsTnrZvrsK)** for help, update news, bug
+reports and ideas for new tweaks.
 
 ![AetherTweaks: every tweak with its own switch, sorted into categories](images/tweaks.png)
 
@@ -17,8 +19,9 @@ plus a checklist planner and a duty / quest completion tracker.
 3. Click **+**, then **Save and Close**.
 4. Type `/xlplugins`, search for **AetherTweaks** and click **Install**.
 
-Updates then show up in `/xlplugins` like any other plugin's. That one link also lists AetherDuty and AetherMarket, so
-you only need it once. If you added AetherTweaks' own link before, you can remove it so nothing shows up twice.
+Updates then show up in `/xlplugins` like any other plugin's. That one link also lists
+[AetherDuty](https://github.com/Seruthei/AetherDuty) (runs duties on a loop) and
+[AetherMarket](https://github.com/Seruthei/AetherMarket) (sells through your retainers), so you only need it once. If you added AetherTweaks' own link before, you can remove it so nothing shows up twice.
 
 Open it in game with `/aethertweaks` or `/atweaks` (or the cog next to it in `/xlplugins`). Every tweak starts
 switched off; turn on the ones you want.
