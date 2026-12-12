@@ -54,6 +54,27 @@ switched off; turn on the ones you want.
 | Free Company Buff Timer | General | Shows the time left on FC action buffs (e.g. Jackpot) on hover. Kept per character. |
 | Wondrous Tails Shuffle Advisor | Weekly | A note on the journal with exact Keep vs Shuffle odds and a verdict. |
 
+## My BiS
+
+Choose the gear you're after for each job, and the BiS Checker works around it. It's in the sidebar under
+**Gear → My BiS** once BiS Checker is switched on.
+
+![The My BiS page: every slot laid out like the character window, with what you're wearing, what you own and what you still need](images/my-bis.png)
+
+- **Laid out like the character window**: pick a job, then click a slot. Right and left ring are separate.
+- **A whole set or just a piece or two**: choose everything in a gearset at once, or only the two rings you're
+  hunting for. Slots you leave empty are checked as usual.
+- **Once it's worn, that slot is done**: nothing else counts as an upgrade there. If you own the piece but aren't
+  wearing it, it always shows as the upgrade, even at a lower item level.
+- **Gear you don't own yet too**: the list has everything the job can wear, with its stats, best first.
+
+![Choosing a ring: a searchable list of everything the job can wear, with item levels and stats](images/my-bis-pick.png)
+
+Your chosen pieces get a gold frame with a star in your bags and retainer bags, next to the usual marks: a red X for an
+upgrade, a green tick for not an upgrade.
+
+![Example bag: three chosen pieces framed in gold among gear marked with ticks and X's](images/my-bis-bag.png)
+
 ## Timers
 
 Timers for every character you play, with their own section in the sidebar. Switched off to begin with: turn
