@@ -423,6 +423,8 @@ public sealed partial class BisChecker
         var pos = new Vector2(inv.Pos.X + inv.Size.X + gap, inv.Pos.Y);
         if (pos.X + panelSize.X > view.Pos.X + view.Size.X) pos.X = Math.Max(view.Pos.X, inv.Pos.X - panelSize.X - gap);
         pos.Y = Math.Max(view.Pos.Y, Math.Min(pos.Y, view.Pos.Y + view.Size.Y - panelSize.Y));
+        // A plugin window always draws over the game's own, so it would cover the item tooltip: step aside for it.
+        if (GamePopupOver(pos, panelSize)) return;
 
         Theme.Push(Theme.Px(14, 12));
         ImGui.SetNextWindowPos(pos, ImGuiCond.Always);
@@ -484,6 +486,25 @@ public sealed partial class BisChecker
         if (!S.LeftOut.Remove(x.Item.Raw)) S.LeftOut.Add(x.Item.Raw);
         Config.Save();
         nextPanelScan = DateTime.MinValue;
+    }
+
+    /// <summary>The game's popups that open beside the inventory and must not be hidden under the panel.</summary>
+    private static readonly string[] Popups = { "ItemDetail", "Tooltip", "ActionDetail", "ContextMenu", "AddonContextSub", "InputNumeric", "SelectYesno" };
+
+    /// <summary>Whether one of those popups is open and overlaps where the panel goes.</summary>
+    private static unsafe bool GamePopupOver(Vector2 pos, Vector2 size)
+    {
+        if (size == Vector2.Zero) return false;
+        var view = ImGuiHelpers.MainViewport.Pos;
+        foreach (var name in Popups)
+        {
+            var a = NativeInventoryMarks.GetVisible(name);
+            if (a == null) continue;
+            var min = view + new Vector2(a->X, a->Y);
+            var max = min + new Vector2(a->GetScaledWidth(true), a->GetScaledHeight(true));
+            if (min.X < pos.X + size.X && max.X > pos.X && min.Y < pos.Y + size.Y && max.Y > pos.Y) return true;
+        }
+        return false;
     }
 
     /// <summary>Where the open inventory window is on screen, whichever of the three layouts you use.</summary>

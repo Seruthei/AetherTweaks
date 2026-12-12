@@ -203,7 +203,11 @@ public sealed class DataTable<T>
             {
                 ImGui.PushClipRect(new Vector2(x, y), new Vector2(x + w, y + 100000), true);
                 (Widgets.CellRight, Widgets.CellTop) = (x + w, y + pad);
+                // Each cell gets its own ID: cells often use the same control name ("##n"), and without this every
+                // number box in a row was one control to ImGui, so typing in one typed in all of them.
+                ImGui.PushID(column.Title.Length > 0 ? column.Title : "#col" + Columns.IndexOf(column));
                 column.Draw(row, new Vector2(x, y + pad), w);
+                ImGui.PopID();
                 Widgets.CellRight = 0;
                 low = Math.Max(low, ImGui.GetItemRectMax().Y);
                 ImGui.PopClipRect();

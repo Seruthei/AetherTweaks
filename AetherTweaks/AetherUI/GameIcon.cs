@@ -46,6 +46,63 @@ public static class GameIcon
     {
         game = null;
         ItemIcons.Clear();
+        names = null;
+        nameOf = null;
+    }
+
+    // Every item's name, plain and lowercased, for ItemPicker. Read once, the first time it's needed.
+    private static List<(uint Id, string Lower)>? names;
+    private static Dictionary<uint, string>? nameOf;
+
+    private static void LoadNames()
+    {
+        names = new();
+        nameOf = new();
+        if (game == null) return;
+        var sb = new System.Text.StringBuilder();
+        foreach (var row in game.Data.GetExcelSheet<Lumina.Excel.Sheets.Item>())
+        {
+            sb.Clear();
+            foreach (var c in row.Name.ExtractText())
+                if (c != '­' && c != '​' && !char.IsControl(c)) sb.Append(c);
+            var name = sb.ToString().Trim();
+            if (name.Length == 0) continue;
+            names.Add((row.RowId, name.ToLowerInvariant()));
+            nameOf[row.RowId] = name;
+        }
+    }
+
+    /// <summary>An item's name as the game shows it, or "" if there's no such item.</summary>
+    public static string ItemName(uint itemId)
+    {
+        if (nameOf == null) LoadNames();
+        return nameOf!.TryGetValue(itemId, out var n) ? n : "";
+    }
+
+    /// <summary>
+    /// Items whose names hold <paramref name="query"/> (any case), best first: the exact name, then names that start
+    /// with it, then a word that starts with it, then anywhere; shorter names first within each. One per name.
+    /// </summary>
+    public static List<uint> FindItems(string query, Func<uint, bool>? only = null, int max = 8)
+    {
+        if (names == null) LoadNames();
+        var q = query.Trim().ToLowerInvariant();
+        var found = new List<(int Rank, int Length, uint Id)>();
+        if (q.Length == 0) return new();
+        var seen = new HashSet<string>();
+        foreach (var (id, lower) in names!)
+        {
+            int at = lower.IndexOf(q, StringComparison.Ordinal);
+            if (at < 0 || (only != null && !only(id)) || !seen.Add(lower)) continue;
+            int rank = lower.Length == q.Length ? 0 : at == 0 ? 1 : lower[at - 1] is ' ' or '-' or '\'' or '(' ? 2 : 3;
+            found.Add((rank, lower.Length, id));
+        }
+        found.Sort((a, b) => a.Rank != b.Rank ? a.Rank.CompareTo(b.Rank)
+                           : a.Length != b.Length ? a.Length.CompareTo(b.Length)
+                           : string.CompareOrdinal(nameOf![a.Id], nameOf[b.Id]));
+        var res = new List<uint>(Math.Min(max, found.Count));
+        for (int i = 0; i < found.Count && i < max; i++) res.Add(found[i].Id);
+        return res;
     }
 
     /// <summary>How big an icon is unless told otherwise: a little taller than a line of text.</summary>
